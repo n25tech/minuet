@@ -17,6 +17,7 @@
   --border: #363636;
   --border-soft: rgba(255, 255, 255, 0.1);
   --danger: #f2a7a2;
+  --warning: #e3a948;
   --success: #4cc27a;
 
   /* Light moss with dark text reads better on a dark page than white on moss. */

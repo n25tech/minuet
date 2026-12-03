@@ -8,11 +8,12 @@ if (workbox) {
   workbox.core.skipWaiting();
   workbox.core.clientsClaim();
 
-  // 1. Network-first strategy for your main HTML / routes
+  // 1. Network-first strategy for your main HTML / routes (fall back to cache offline or after 3s)
   workbox.routing.registerRoute(
     ({ request }) => request.mode === 'navigate',
     new workbox.strategies.NetworkFirst({
       cacheName: 'html-cache',
+      networkTimeoutSeconds: 3,
     })
   );
 

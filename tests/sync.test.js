@@ -9,8 +9,9 @@ const MARKER = '--- From another device ---';
 
 // Runs the real browser scripts (sync.js + notes.js) in a sandbox with a fake DOM,
 // localStorage and a scripted backend that follows the /api/storage/notes contract.
-function loadNotes({ local, server, onPost, storage = new Map(), postStatus }) {
+function loadNotes({ local, server, onPost, storage = new Map(), postStatus, getStatus }) {
     const listeners = {};
+    const windowListeners = {};
     const textarea = {
         value: '',
         selectionStart: 0,
@@ -22,16 +23,18 @@ function loadNotes({ local, server, onPost, storage = new Map(), postStatus }) {
     const auth = { user: { userId: 'user-1', email: 'me@example.com' }, ready: new Promise(() => {}), expired: 0, docs: [] };
     auth.sessionExpired = () => { auth.expired++; auth.user = null; };
     const posts = [];
+    let gets = 0;
     const sandbox = {
-        console, setTimeout, clearTimeout, setInterval: () => 0, structuredClone, Response, JSON,
+        console, setTimeout, clearTimeout, setInterval: () => 0, structuredClone, Response, JSON, CustomEvent,
         window: {
             APP_CONFIG: { BACKEND_API_URL: '' },
             minuetAuth: auth,
-            addEventListener() {},
+            addEventListener: (type, fn) => { (windowListeners[type] ||= []).push(fn); },
         },
         document: {
             getElementById: () => textarea,
             addEventListener() {},
+            dispatchEvent() {},
             activeElement: null,
             visibilityState: 'visible',
         },
@@ -41,7 +44,13 @@ function loadNotes({ local, server, onPost, storage = new Map(), postStatus }) {
             removeItem: key => storage.delete(key),
         },
         fetch: async (url, options = {}) => {
-            if (options.method !== 'POST') return new Response(JSON.stringify(server));
+            if (options.method !== 'POST') {
+                gets++;
+                const status = typeof getStatus === 'function' ? getStatus(gets) : getStatus;
+                if (status === 'network') throw new TypeError('Failed to fetch');
+                if (status) return new Response('{}', { status });
+                return new Response(JSON.stringify(server));
+            }
             const body = JSON.parse(options.body);
             posts.push(body);
             onPost?.(body, posts.length);
@@ -57,7 +66,8 @@ function loadNotes({ local, server, onPost, storage = new Map(), postStatus }) {
     vm.createContext(sandbox);
     vm.runInContext(source('sync.js') + source('notes.js'), sandbox);
     const notes = vm.runInContext('notes', sandbox);
-    return { notes, textarea, storage, posts, server, auth, type: text => { textarea.value = text; listeners.input(); } };
+    const fireWindow = type => Promise.all((windowListeners[type] || []).map(fn => fn()));
+    return { notes, textarea, storage, posts, server, auth, fireWindow, type: text => { textarea.value = text; listeners.input(); } };
 }
 
 test('First sign-in upload that hits a conflict keeps the anonymous notes', async () => {
@@ -118,7 +128,8 @@ test('A signed-in edit that fails to reach the server is uploaded after a reload
     assert.ok(server.content.includes('edited offline'), server.content);
     assert.ok(server.content.includes('other device'), server.content);
     assert.strictEqual(loaded, server.content);
-    assert.deepStrictEqual([...storage.keys()], []);
+    assert.strictEqual(storage.has('notes:unsynced:user-1'), false);
+    assert.deepStrictEqual(JSON.parse(storage.get('notes:cache:user-1')), { value: server.content, version: server.version });
 });
 
 test('An expired session signs the user out and keeps the edit for the next sign-in', async () => {
@@ -248,8 +259,10 @@ const dataKeys = storage => [...storage.keys()].filter(key => key !== 'auth_user
 test('Sign out with unsynced edits asks first, then deletes only that user\'s copies', async () => {
     const unsynced = () => new Map([
         ['notes:unsynced:user-1', '{}'],
+        ['notes:cache:user-1', '{"value":"cached","version":1}'],
         ['todolist:unsynced:user-1', '{}'],
         ['notes:unsynced:user-2', '{}'],
+        ['notes:cache:user-2', '{"value":"other","version":1}'],
         ['notes', '"anonymous"'],
     ]);
     const user = { userId: 'user-1', email: 'me@example.com' };
@@ -260,14 +273,14 @@ test('Sign out with unsynced edits asks first, then deletes only that user\'s co
     await cancelled.signOut();
     assert.strictEqual(cancelled.auth.user.userId, 'user-1');
     assert.deepStrictEqual(cancelled.requests, ['GET']);
-    assert.strictEqual(dataKeys(storage).length, 4);
+    assert.strictEqual(dataKeys(storage).length, 6);
 
     const confirmed = loadSignin({ storage, user, answer: true });
     await confirmed.auth.ready;
     await confirmed.signOut();
     assert.strictEqual(confirmed.auth.user, null);
     assert.deepStrictEqual(confirmed.requests, ['GET', 'DELETE']);
-    assert.deepStrictEqual(dataKeys(storage), ['notes', 'notes:unsynced:user-2']);
+    assert.deepStrictEqual(dataKeys(storage), ['notes', 'notes:cache:user-2', 'notes:unsynced:user-2']);
     assert.strictEqual(storage.has('auth_user'), false);
 });
 
@@ -351,4 +364,234 @@ test('Sign out waits for unsaved notes to reach the server before ending the ses
     assert.strictEqual(confirmed, 0);
     assert.deepStrictEqual(requests.slice(-2), ['POST /api/storage/notes', 'DELETE /api/auth/session']);
     assert.deepStrictEqual([...storage.keys()], []);
+});
+
+// Runs the real sync.js with a SyncedList (as notebook.js uses) against a scripted backend.
+function loadNotebookList({ server, storage = new Map(), online = true, user = { userId: 'user-1', email: 'me@example.com' } }) {
+    const windowListeners = {};
+    const auth = { user, ready: new Promise(() => {}), docs: [] };
+    auth.sessionExpired = () => { auth.user = null; };
+    let isOnline = online;
+    let onLoads = 0;
+    const sandbox = {
+        console, setTimeout, clearTimeout, setInterval: () => 0, structuredClone, Response, JSON, CustomEvent, Date,
+        window: {
+            APP_CONFIG: { BACKEND_API_URL: '' },
+            minuetAuth: auth,
+            addEventListener: (type, fn) => { (windowListeners[type] ||= []).push(fn); },
+        },
+        document: {
+            addEventListener() {},
+            dispatchEvent() {},
+            visibilityState: 'visible',
+        },
+        localStorage: {
+            getItem: key => storage.has(key) ? storage.get(key) : null,
+            setItem: (key, value) => storage.set(key, String(value)),
+            removeItem: key => storage.delete(key),
+        },
+        fetch: async (url, options = {}) => {
+            if (!isOnline) throw new TypeError('Failed to fetch');
+            if (options.method !== 'POST') return new Response(JSON.stringify(server));
+            const body = JSON.parse(options.body);
+            if (body.version !== server.version) return new Response(JSON.stringify(server), { status: 409 });
+            server.notes = structuredClone(body.notes);
+            server.version++;
+            return new Response(JSON.stringify({ version: server.version }));
+        },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(source('sync.js') + `
+        let __changes = 0;
+        const list = new SyncedList({
+            endpoint: '/api/storage/notebook',
+            field: 'notes',
+            localKey: 'notebook',
+            onChange: () => { __changes++; },
+            onLoad: () => { __onLoad(); },
+        }).init();
+    `, Object.assign(sandbox, { __onLoad: () => { onLoads++; } }));
+    const list = vm.runInContext('list', sandbox);
+    const fireWindow = type => Promise.all((windowListeners[type] || []).map(fn => fn()));
+    const load = async () => { list._set(await list.doc.load()); if (list.onLoad) list.onLoad(); };
+    return {
+        list, storage, server, auth, load,
+        get onLoads() { return onLoads; },
+        setOnline(value) { isOnline = value; },
+        fireWindow,
+    };
+}
+
+test('Opening offline shows cached notes, keeps offline edits across reloads, and syncs on online event', async () => {
+    const storage = new Map([['notes', '"anonymous note"']]);
+    const server = { content: 'synced text', version: 2 };
+
+    // Visit once online so the cache is populated.
+    const first = loadNotes({ storage, server });
+    assert.strictEqual(await first.notes.doc.load(), 'synced text');
+    assert.strictEqual(first.notes.doc.status, 'synced');
+
+    // Cold-start offline: cached signed-in notes appear immediately (not the anonymous note).
+    let offline = true;
+    const second = loadNotes({
+        storage, server,
+        getStatus: () => offline ? 'network' : null,
+        postStatus: () => offline ? 'network' : null,
+    });
+    assert.strictEqual(second.textarea.value, 'synced text');
+    assert.strictEqual(await second.notes.doc.load(), 'synced text');
+    assert.strictEqual(second.notes.doc.status, 'offline');
+    assert.strictEqual(second.notes.doc.remote, true);
+
+    // Edit while offline: saved under this user's unsynced key, leaving anonymous localStorage untouched.
+    second.type('edited while offline');
+    assert.strictEqual(await second.notes.flush(), false);
+    assert.strictEqual(second.notes.doc.status, 'pending');
+    assert.strictEqual(storage.get('notes'), '"anonymous note"');
+
+    // Reload while STILL offline: the offline edit is still shown and can be edited further.
+    const third = loadNotes({
+        storage, server,
+        getStatus: () => offline ? 'network' : null,
+        postStatus: () => offline ? 'network' : null,
+    });
+    assert.strictEqual(third.textarea.value, 'edited while offline');
+    assert.strictEqual(await third.notes.doc.load(), 'edited while offline');
+    assert.strictEqual(third.notes.doc.status, 'pending');
+    third.type('edited twice offline');
+    assert.strictEqual(await third.notes.flush(), false);
+
+    // Another device edits while we are offline, then this device regains connectivity.
+    Object.assign(server, { content: 'from phone', version: 3 });
+    offline = false;
+    await third.fireWindow('online');
+    await third.notes.doc.saving;
+
+    assert.strictEqual(third.notes.doc.status, 'synced');
+    assert.ok(server.content.includes('edited twice offline'), server.content);
+    assert.ok(server.content.includes('from phone'), server.content);
+    assert.strictEqual(third.textarea.value, server.content);
+    assert.strictEqual(storage.has('notes:unsynced:user-1'), false);
+});
+
+test('Notebook list opened offline merges edits and new notes when back online', async () => {
+    const storage = new Map();
+    const server = {
+        notes: [
+            { id: 'n1', title: 'Groceries', text: 'milk', updatedAt: 100 },
+            { id: 'n2', title: 'Ideas', text: 'old idea', updatedAt: 100 },
+        ],
+        version: 4,
+    };
+
+    // Prime the offline cache while online.
+    const online = loadNotebookList({ storage, server, online: true });
+    await online.load();
+    assert.strictEqual(online.list.items.length, 2);
+
+    // Reopen offline: cached notes are hydrated immediately at 0ms.
+    const offline = loadNotebookList({ storage, server, online: false });
+    assert.deepStrictEqual(offline.list.items.map(n => n.id), ['n1', 'n2']);
+    await offline.load();
+    assert.strictEqual(offline.list.doc.status, 'offline');
+
+    // Edit n1 and add n3 while offline.
+    await offline.list.upsert({ id: 'n1', title: 'Groceries', text: 'milk, eggs' });
+    await offline.list.upsert({ id: 'n3', title: 'Offline note', text: 'written on plane' });
+    assert.strictEqual(offline.list.doc.status, 'pending');
+
+    // Meanwhile another device edited n2 and added n4.
+    server.notes = [
+        { id: 'n1', title: 'Groceries', text: 'milk', updatedAt: 100 },
+        { id: 'n2', title: 'Ideas', text: 'new idea from laptop', updatedAt: 200 },
+        { id: 'n4', title: 'From laptop', text: 'synced', updatedAt: 200 },
+    ];
+    server.version = 5;
+
+    // Connectivity returns -> automatic sync via online event.
+    offline.setOnline(true);
+    await offline.fireWindow('online');
+    await offline.list.doc.saving;
+
+    assert.strictEqual(offline.list.doc.status, 'synced');
+    const byId = new Map(server.notes.map(n => [n.id, n]));
+    assert.deepStrictEqual([...byId.keys()].sort(), ['n1', 'n2', 'n3', 'n4']);
+    assert.strictEqual(byId.get('n1').text, 'milk, eggs');
+    assert.strictEqual(byId.get('n2').text, 'new idea from laptop');
+    assert.strictEqual(byId.get('n3').text, 'written on plane');
+    assert.strictEqual(byId.get('n4').text, 'synced');
+});
+
+test('Notebook list opened offline with no prior cache still preserves server notes on reconnect', async () => {
+    const storage = new Map();
+    const server = {
+        notes: [{ id: 'existing', title: 'On server', text: 'keep me', updatedAt: 100 }],
+        version: 3,
+    };
+
+    const offline = loadNotebookList({ storage, server, online: false });
+    await offline.load();
+    assert.strictEqual(offline.list.items.length, 0);
+    assert.strictEqual(offline.list.doc.status, 'offline');
+
+    await offline.list.upsert({ id: 'new-offline', title: 'New', text: 'created offline' });
+    assert.strictEqual(offline.list.doc.status, 'pending');
+
+    offline.setOnline(true);
+    await offline.fireWindow('online');
+    await offline.list.doc.saving;
+
+    assert.strictEqual(offline.list.doc.status, 'synced');
+    assert.deepStrictEqual(server.notes.map(n => n.id).sort(), ['existing', 'new-offline']);
+});
+
+test('Reconnecting when server version is unchanged still marks the doc online and synced', async () => {
+    const storage = new Map();
+    const server = { notes: [{ id: 'n1', title: 'Hi', text: 'there', updatedAt: 100 }], version: 2 };
+
+    const first = loadNotebookList({ storage, server, online: true });
+    await first.load();
+
+    const offline = loadNotebookList({ storage, server, online: false });
+    await offline.load();
+    assert.strictEqual(offline.list.doc.status, 'offline');
+    const loadsBefore = offline.onLoads;
+
+    offline.setOnline(true);
+    await offline.fireWindow('online');
+    assert.strictEqual(offline.list.doc.status, 'synced');
+    assert.strictEqual(offline.list.doc.online, true);
+    assert.strictEqual(offline.onLoads, loadsBefore + 1);
+});
+
+test('Edits made from hydrated cache before initial GET completes are not overwritten', async () => {
+    const storage = new Map();
+    const server = { content: 'cached start', version: 2 };
+
+    const first = loadNotes({ storage, server });
+    await first.notes.doc.load();
+
+    // Second load: hydrate shows 'cached start'; user edits while GET is still pending.
+    let releaseGet;
+    const second = loadNotes({
+        storage,
+        server,
+        getStatus: () => null,
+    });
+    assert.strictEqual(second.textarea.value, 'cached start');
+
+    // Intercept _fetchRemote so GET waits while user saves an edit.
+    const origFetch = second.notes.doc._fetchRemote.bind(second.notes.doc);
+    second.notes.doc._fetchRemote = () => new Promise(resolve => { releaseGet = () => resolve(origFetch()); });
+
+    const loadPromise = second.notes.doc.load();
+    second.type('typed immediately');
+    const savePromise = second.notes.flush();
+    // Release the slow GET while save is still pending or right as it runs.
+    releaseGet();
+    await Promise.all([loadPromise, savePromise]);
+
+    assert.strictEqual(second.textarea.value, 'typed immediately');
+    assert.strictEqual(server.content, 'typed immediately');
+    assert.strictEqual(second.notes.doc.status, 'synced');
 });
