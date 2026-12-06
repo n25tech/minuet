@@ -45,7 +45,7 @@ function load(notes, saved = {}) {
     vm.createContext(sandbox);
     vm.runInContext(source('calendar-core.js') + source('tasks-core.js')
         + '\nconst notebook = { store: globalThis.__store, defaultNote: id => globalThis.__store.get(id) || newDefaultNote(id) };\n'
-        + source('todolist.js') + '\nglobalThis.api = { todoList, pomodoroNotes };', Object.assign(sandbox, { __store: store }));
+        + source('todolist.js') + '\nglobalThis.api = { todoList, pomodoroNotes, labelColorMap, effectiveNoteColor, normalizePriority, priorityRank };', Object.assign(sandbox, { __store: store }));
     return { ...sandbox.api, store, elements, local, settled };
 }
 
@@ -116,6 +116,37 @@ test('"Working on" offers open to-dos from every pomodoro checklist and keeps on
     await select.listeners.change();
     assert.equal(p.store.get('work').current, null);
     assert.equal(p.todoList.current, null);
+});
+
+test('labelColorMap assigns pomodoro green and distinct colours for up to 7 labels, and effectiveNoteColor respects manual overrides', () => {
+    const notes = [
+        { id: '1', labels: ['pomodoro'], color: 'default' },
+        { id: '2', labels: ['Work', 'urgent'], color: 'default' },
+        { id: '3', labels: ['personal'], color: 'red' },
+        { id: '4', labels: ['ideas', 'books', 'travel'], color: 'default' },
+        { id: '5', labels: [], color: 'default' },
+    ];
+    const { labelColorMap, effectiveNoteColor, normalizePriority, priorityRank } = load(notes);
+    const colors = labelColorMap(notes);
+    assert.equal(colors.get('pomodoro'), 'green');
+    assert.equal(colors.size, 7);
+    assert.equal(new Set(colors.values()).size, 7);
+
+    // Default-coloured notes inherit their first label's colour; explicit colours win; unlabelled stay default.
+    assert.equal(effectiveNoteColor(notes[0], colors), 'green');
+    assert.equal(effectiveNoteColor(notes[1], colors), colors.get('work'));
+    assert.equal(effectiveNoteColor(notes[2], colors), 'red');
+    assert.equal(effectiveNoteColor(notes[4], colors), 'default');
+
+    // Priority normalisation and ranking.
+    assert.deepStrictEqual(
+        ['high', 'medium', 'low', 'bogus', '', null].map(v => normalizePriority(v)),
+        ['high', 'medium', 'low', '', '', ''],
+    );
+    assert.deepStrictEqual(
+        [{ priority: 'low' }, { priority: 'high' }, {}, { priority: 'medium' }].sort((a, b) => priorityRank(b) - priorityRank(a)).map(n => n.priority || 'none'),
+        ['high', 'medium', 'low', 'none'],
+    );
 });
 
 test('ticking off the to-do being worked on clears it', async () => {

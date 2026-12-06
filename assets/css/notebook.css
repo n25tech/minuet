@@ -101,8 +101,87 @@ button.icon-button:has(.icon) {
 [data-color="blue"] { --note-bg: var(--note-blue); }
 [data-color="purple"] { --note-bg: var(--note-purple); }
 
+/* Auto-assigned label colours (filter chips and card label tags). */
+[data-label-color="red"] { --label-dot: var(--dot-red); --label-tint: var(--note-red); }
+[data-label-color="orange"] { --label-dot: var(--dot-orange); --label-tint: var(--note-orange); }
+[data-label-color="yellow"] { --label-dot: var(--dot-yellow); --label-tint: var(--note-yellow); }
+[data-label-color="green"] { --label-dot: var(--dot-green); --label-tint: var(--note-green); }
+[data-label-color="teal"] { --label-dot: var(--dot-teal); --label-tint: var(--note-teal); }
+[data-label-color="blue"] { --label-dot: var(--dot-blue); --label-tint: var(--note-blue); }
+[data-label-color="purple"] { --label-dot: var(--dot-purple); --label-tint: var(--note-purple); }
+
+/* Priority accents (card left stripe, badge, and editor picker). */
+[data-priority="high"] { --prio: var(--prio-high); }
+[data-priority="medium"] { --prio: var(--prio-medium); }
+[data-priority="low"] { --prio: var(--prio-low); }
+
+.label-dot,
+.prio-dot {
+  display: inline-block;
+  flex: none;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+}
+
+.label-dot {
+  background-color: var(--label-dot, var(--text-muted));
+}
+
+.prio-dot {
+  background-color: var(--prio, var(--text-muted));
+}
+
+.label-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  background-color: var(--label-tint, var(--bg-card));
+}
+
+.label-chip[aria-pressed="true"] {
+  background-color: var(--label-tint, var(--bg-selected));
+  border-color: var(--label-dot, var(--btn-primary-strong));
+}
+
+.chip-count {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.label-tag,
+.priority-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.priority-chip {
+  border-color: color-mix(in srgb, var(--prio) 45%, transparent);
+  color: var(--prio);
+  font-weight: 600;
+}
+
 #note-panel-colors .swatch {
   --swatch: var(--note-bg);
+}
+
+.note-priority-picker {
+  align-self: flex-start;
+}
+
+.note-priority-picker button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.7rem;
+  font-size: 0.85rem;
+}
+
+#note-priority-button[data-priority] {
+  color: var(--prio);
 }
 
 /* Pinned and unpinned note sections, each in masonry-style columns like Keep. */
@@ -167,6 +246,14 @@ button.icon-button:has(.icon) {
 
 .note-card:hover {
   box-shadow: 9px 9px 20px var(--shadow-dark), -9px -9px 20px var(--shadow-light);
+}
+
+.note-card[data-priority] {
+  box-shadow: inset 4px 0 0 var(--prio), 7px 7px 16px var(--shadow-dark), -7px -7px 16px var(--shadow-light);
+}
+
+.note-card[data-priority]:hover {
+  box-shadow: inset 4px 0 0 var(--prio), 9px 9px 20px var(--shadow-dark), -9px -9px 20px var(--shadow-light);
 }
 
 .note-card-title {

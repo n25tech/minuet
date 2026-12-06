@@ -41,6 +41,7 @@ async function loadLegacyPomodoroData() {
 }
 
 const NOTE_COLORS = ["default", "red", "orange", "yellow", "green", "teal", "blue", "purple"];
+const PRIORITY_LABELS = { "": "None", low: "Low", medium: "Medium", high: "High" };
 
 // Material Design icon outlines (24x24).
 const ICONS = {
@@ -50,6 +51,7 @@ const ICONS = {
 	checklist: "M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm-9 14l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z",
 	label: "M17.63 5.84C17.27 5.33 16.67 5 16 5L5 5.01C3.9 5.01 3 5.9 3 7v10c0 1.1.9 1.99 2 1.99L16 19c.67 0 1.27-.33 1.63-.84L22 12l-4.37-6.16z",
 	palette: "M12 3c-4.97 0-9 4.03-9 9s4.03 9 9 9c.83 0 1.5-.67 1.5-1.5 0-.39-.15-.74-.39-1.01-.23-.26-.38-.61-.38-.99 0-.83.67-1.5 1.5-1.5H16c2.76 0 5-2.24 5-5 0-4.42-4.03-8-9-8zm-5.5 9c-.83 0-1.5-.67-1.5-1.5S5.67 9 6.5 9 8 9.67 8 10.5 7.33 12 6.5 12zm3-4C8.67 8 8 7.33 8 6.5S8.67 5 9.5 5s1.5.67 1.5 1.5S10.33 8 9.5 8zm5 0c-.83 0-1.5-.67-1.5-1.5S13.67 5 14.5 5s1.5.67 1.5 1.5S15.33 8 14.5 8zm3 4c-.83 0-1.5-.67-1.5-1.5S16.67 9 17.5 9s1.5.67 1.5 1.5-.67 1.5-1.5 1.5z",
+	flag: "M14.4 6L14 4H5v17h2v-7h5.6l.4 2h7V6h-5.6z",
 	close: "M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z",
 	add: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z",
 	notes: "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z",
@@ -225,12 +227,34 @@ class Notebook {
 		return [...labels.values()].sort((a, b) => a.localeCompare(b));
 	}
 
+	labelColors(extra) {
+		return labelColorMap(extra ? [...this.store.items, extra] : this.store.items);
+	}
+
+	noteColor(note, colors = this.labelColors(note)) {
+		return effectiveNoteColor(note, colors);
+	}
+
+	labelCounts() {
+		const counts = new Map();
+		for (const note of this.store.items) {
+			const seen = new Set();
+			for (const label of note.labels || []) {
+				const key = label.toLowerCase();
+				if (seen.has(key)) continue;
+				seen.add(key);
+				counts.set(key, (counts.get(key) || 0) + 1);
+			}
+		}
+		return counts;
+	}
+
 	visibleNotes() {
 		const query = this.search.value.trim();
 		let notes = this.store.items;
 		if (query) notes = notes.filter(note => noteMatches(note, query));
 		if (this.label) notes = notes.filter(note => (note.labels || []).some(label => label.toLowerCase() === this.label.toLowerCase()));
-		return [...notes].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+		return [...notes].sort((a, b) => (priorityRank(b) - priorityRank(a)) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
 	}
 
 	/* Tick or untick one entry of a checklist note. */
@@ -254,13 +278,29 @@ class Notebook {
 		if (!this.grid) return;
 		const searching = !!this.search.value.trim();
 		const labels = this.labels;
+		const colors = this.labelColors();
+		const counts = this.labelCounts();
 		if (this.label && !labels.some(label => label.toLowerCase() === this.label.toLowerCase())) this.label = null;
-		this.labelRow.replaceChildren(...(labels.length ? [null, ...labels] : []).map(label => el("button", {
-			type: "button",
-			class: "chip",
-			"aria-pressed": String(label === this.label),
-			onclick: () => { this.label = label; this.render(); },
-		}, label === null ? "All labels" : label)));
+		this.labelRow.replaceChildren(...(labels.length ? [null, ...labels] : []).map(label => {
+			if (label === null) {
+				return el("button", {
+					type: "button",
+					class: "chip label-chip",
+					"aria-pressed": String(this.label === null),
+					onclick: () => { this.label = null; this.render(); },
+				}, "All labels", el("span", { class: "chip-count" }, String(this.store.items.length)));
+			}
+			const key = label.toLowerCase();
+			const color = colors.get(key) || "default";
+			const count = counts.get(key) || 0;
+			return el("button", {
+				type: "button",
+				class: "chip label-chip",
+				dataset: { labelColor: color },
+				"aria-pressed": String(label === this.label),
+				onclick: () => { this.label = label; this.render(); },
+			}, el("span", { class: "label-dot" }), label, el("span", { class: "chip-count" }, String(count)));
+		}));
 
 		const notes = this.visibleNotes();
 		if (!notes.length) {
@@ -275,22 +315,36 @@ class Notebook {
 		const sections = [];
 		if (pinned.length) {
 			sections.push(el("div", { class: "notes-section-label" }, "Pinned"));
-			sections.push(el("div", { class: "notes-grid" }, pinned.map(note => this._card(note))));
+			sections.push(el("div", { class: "notes-grid" }, pinned.map(note => this._card(note, colors))));
 		}
 		if (pinned.length && unpinned.length) {
 			sections.push(el("div", { class: "notes-divider", role: "separator" }, el("span", {}, "Others")));
 		}
 		if (unpinned.length) {
-			sections.push(el("div", { class: "notes-grid" }, unpinned.map(note => this._card(note))));
+			sections.push(el("div", { class: "notes-grid" }, unpinned.map(note => this._card(note, colors))));
 		}
 		this.grid.replaceChildren(...sections);
 	}
 
-	_card(note) {
+	_priorityChip(priority) {
+		const prio = normalizePriority(priority);
+		if (!prio) return null;
+		return el("span", { class: "chip small priority-chip", dataset: { priority: prio } },
+			el("span", { class: "prio-dot" }), PRIORITY_LABELS[prio]);
+	}
+
+	_labelChip(label, colors) {
+		const color = colors.get(label.toLowerCase()) || "default";
+		return el("span", { class: "chip small label-tag", dataset: { labelColor: color } },
+			el("span", { class: "label-dot" }), label);
+	}
+
+	_card(note, colors = this.labelColors()) {
 		const open = () => this.open(note.id);
+		const prio = normalizePriority(note.priority);
 		const card = el("article", {
 			class: "note-card",
-			dataset: { color: note.color || "default" },
+			dataset: { color: effectiveNoteColor(note, colors), ...(prio ? { priority: prio } : {}) },
 			tabIndex: 0,
 			onclick: open,
 			onkeydown: event => { if (event.key === "Enter" && event.target === card) open(); },
@@ -337,8 +391,10 @@ class Notebook {
 			if (long) card.append(el("p", { class: "note-card-more" }, "Open to read the whole note"));
 		}
 		const chips = [];
+		const prioChip = this._priorityChip(prio);
+		if (prioChip) chips.push(prioChip);
 		if (note.calendar && note.due) chips.push(el("span", { class: "chip small" }, icon("calendar", 12), taskSummary(note)));
-		chips.push(...(note.labels || []).map(label => el("span", { class: "chip small" }, label)));
+		chips.push(...(note.labels || []).map(label => this._labelChip(label, colors)));
 		if (chips.length) card.append(el("div", { class: "note-card-labels" }, chips));
 		return card;
 	}
@@ -367,7 +423,8 @@ class Notebook {
 	}
 
 	_edit(note, isNew) {
-		this.draft = { text: "", items: [], labels: [], color: "default", ...note };
+		this.draft = { text: "", items: [], labels: [], color: "default", priority: "", ...note };
+		this.draft.priority = normalizePriority(this.draft.priority);
 		this.draft.type = noteKind(this.draft);
 		this.draftIsNew = isNew;
 		this._pickTextEditor();
@@ -377,7 +434,7 @@ class Notebook {
 		this._part("title").value = this.draft.title || "";
 		this._part("labels").value = this.draft.labels.join(", ");
 		this._part("label-options").replaceChildren(...this.labels.map(label => el("option", { value: label })));
-		for (const panel of ["menu", "panel-colors", "panel-labels"]) this._part(panel).hidden = true;
+		for (const panel of ["menu", "panel-colors", "panel-priority", "panel-labels"]) this._part(panel).hidden = true;
 		this._part("edited").textContent = this.draft.updatedAt
 			? "Edited " + new Date(this.draft.updatedAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
 			: "";
@@ -396,7 +453,11 @@ class Notebook {
 		const draft = this.draft;
 		const isList = draft.type === "list";
 		const isMarkdown = draft.type === "markdown";
-		this.dialog.dataset.color = draft.color;
+		const colors = this.labelColors(draft);
+		const prio = normalizePriority(draft.priority);
+		this.dialog.dataset.color = effectiveNoteColor(draft, colors);
+		if (prio) this.dialog.dataset.priority = prio;
+		else delete this.dialog.dataset.priority;
 		this.dialog.dataset.kind = draft.type;
 		const previewing = isMarkdown && this.previewing;
 		const writing = !isList && !previewing;
@@ -437,7 +498,20 @@ class Notebook {
 		this._part("time").value = time;
 		this._part("repeat").value = (draft.repeat && draft.repeat.freq) || "";
 		this._part("status").value = draft.status === "committed" ? "committed" : "";
-		this._part("chips").replaceChildren(...draft.labels.map(label => el("span", { class: "chip small" }, label)));
+		const draftChips = [];
+		const draftPrio = this._priorityChip(prio);
+		if (draftPrio) draftChips.push(draftPrio);
+		draftChips.push(...draft.labels.map(label => this._labelChip(label, colors)));
+		this._part("chips").replaceChildren(...draftChips);
+
+		const prioButton = this._part("priority-button");
+		prioButton.setAttribute("aria-pressed", String(!!prio));
+		if (prio) prioButton.dataset.priority = prio;
+		else delete prioButton.dataset.priority;
+		prioButton.title = prio ? `Priority: ${PRIORITY_LABELS[prio]}` : "Priority";
+		document.querySelectorAll("#note-panel-priority button").forEach(button => {
+			button.setAttribute("aria-pressed", String(button.dataset.priority === prio));
+		});
 
 		// The Pomodoro page relies on these two staying a checklist and a text note.
 		const fixed = isDefaultNote(draft);
@@ -634,6 +708,7 @@ class Notebook {
 	_bindEditor() {
 		this._part("pin").append(icon("pin", 20));
 		this._part("color-button").append(icon("palette", 20));
+		this._part("priority-button").append(icon("flag", 20));
 		this._part("label-button").append(icon("label", 20));
 		this._part("settings").append(icon("more", 20));
 		this._part("when-remove").append(icon("close", 16));
@@ -642,10 +717,16 @@ class Notebook {
 			type: "button",
 			class: "swatch",
 			dataset: { color },
-			title: color[0].toUpperCase() + color.slice(1),
-			"aria-label": color,
+			title: color === "default" ? "Automatic (follows label)" : color[0].toUpperCase() + color.slice(1),
+			"aria-label": color === "default" ? "Automatic (follows label)" : color,
 			onclick: () => { this.draft.color = color; this._renderDraft(); },
 		})));
+		this._part("panel-priority").replaceChildren(...NOTE_PRIORITIES.map(priority => el("button", {
+			type: "button",
+			dataset: { priority },
+			"aria-pressed": "false",
+			onclick: () => { this.draft.priority = priority; this._renderDraft(); },
+		}, priority ? el("span", { class: "prio-dot" }) : null, PRIORITY_LABELS[priority])));
 
 		this._part("title").addEventListener("input", event => { this.draft.title = event.target.value; });
 		// Enter in the title goes on to the note, as in Keep.
@@ -695,12 +776,13 @@ class Notebook {
 		};
 		this._part("when-remove").addEventListener("click", () => setCalendar(false));
 
-		// Bottom bar: colour and label panels, and the options menu.
+		// Bottom bar: colour, priority and label panels, and the options menu.
 		const togglePanel = id => {
-			for (const panel of ["panel-colors", "panel-labels"]) this._part(panel).hidden = panel !== id || !this._part(panel).hidden;
+			for (const panel of ["panel-colors", "panel-priority", "panel-labels"]) this._part(panel).hidden = panel !== id || !this._part(panel).hidden;
 			if (id === "panel-labels" && !this._part(id).hidden) this._part("labels").focus();
 		};
 		this._part("color-button").addEventListener("click", () => togglePanel("panel-colors"));
+		this._part("priority-button").addEventListener("click", () => togglePanel("panel-priority"));
 		this._part("label-button").addEventListener("click", () => togglePanel("panel-labels"));
 		const menu = this._part("menu");
 		const setMenu = open => {
@@ -827,6 +909,9 @@ class Notebook {
 			note.items = [];
 		}
 		if (!note.calendar || !note.due) clearTask(note);
+		const prio = normalizePriority(note.priority);
+		if (prio) note.priority = prio;
+		else delete note.priority;
 		return note;
 	}
 

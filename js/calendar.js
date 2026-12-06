@@ -220,7 +220,7 @@ class CalendarView {
 				type: "button",
 				class: `${kind} note` + (occurrence.committed ? " committed" : " suggested"),
 				style,
-				dataset: { color: note.color || "default" },
+				dataset: { color: notebook.noteColor(note) },
 				title: `Note: ${occurrence.title}`,
 				onclick: event => { event.stopPropagation(); notebook.show(note.id); },
 			}, icon("label", 12), el("span", {}, text));
