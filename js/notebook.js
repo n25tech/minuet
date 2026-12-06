@@ -10,8 +10,7 @@
  * (see calendar-core.js; calendar.js reads all of this from here).
  * Synced to the backend when signed in (see sync.js), stored in localStorage otherwise.
  *
- * The Notes home shows only the notes the user pinned to it ("Show on Notes home");
- * "All notes" lists everything, and searching always looks through every note.
+ * Pinned notes appear in a section at the top, followed by a divider and the remaining notes.
  */
 
 /*
@@ -55,6 +54,7 @@ const ICONS = {
 	add: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z",
 	notes: "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z",
 	markdown: "M20.56 18H3.44C2.65 18 2 17.37 2 16.59V7.41C2 6.63 2.65 6 3.44 6h17.12c.79 0 1.44.63 1.44 1.41v9.18c0 .78-.65 1.41-1.44 1.41zM6.81 15.19v-3.66l1.92 2.35 1.92-2.35v3.66h1.93V8.81h-1.93l-1.92 2.35-1.92-2.35H4.89v6.38h1.92zM19.69 12h-1.92V8.81h-1.92V12h-1.93l2.89 3.28L19.69 12z",
+	search: "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
 };
 
 function icon(name, size = 18) {
@@ -132,7 +132,6 @@ class Notebook {
 		this.labelRow = document.getElementById("notes-labels");
 		this.search = document.getElementById("notes-search");
 		this.dialog = document.getElementById("note-dialog");
-		this.scope = localStorage.getItem("notes_scope") === "all" ? "all" : "home";
 		this.label = null;   // label filter, or null for every label
 		this.draft = null;   // the note open in the editor
 		this.unsaved = [];   // { isBusy, flush } for editors holding text not yet in the store (the diary box)
@@ -148,9 +147,7 @@ class Notebook {
 	}
 
 	init() {
-		document.querySelectorAll("[data-notes-scope]").forEach(button => {
-			button.addEventListener("click", () => this.setScope(button.dataset.notesScope));
-		});
+		document.getElementById("notes-search-icon").append(icon("search", 18));
 		this.search.addEventListener("input", () => this.render());
 		document.getElementById("notes-new-text").addEventListener("click", () => this.create("plain"));
 		document.getElementById("notes-new-list").append(icon("checklist", 20));
@@ -197,12 +194,6 @@ class Notebook {
 		return this.useCode ? this.code : this.textBox;
 	}
 
-	setScope(scope) {
-		this.scope = scope;
-		localStorage.setItem("notes_scope", scope);
-		this.render();
-	}
-
 	/* The stored default note, or a fresh one if it hasn't been created yet. */
 	defaultNote(id) {
 		return this.store.get(id) || newDefaultNote(id);
@@ -238,7 +229,6 @@ class Notebook {
 		const query = this.search.value.trim();
 		let notes = this.store.items;
 		if (query) notes = notes.filter(note => noteMatches(note, query));
-		else if (this.scope === "home") notes = notes.filter(note => note.pinned);
 		if (this.label) notes = notes.filter(note => (note.labels || []).some(label => label.toLowerCase() === this.label.toLowerCase()));
 		return [...notes].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 	}
@@ -263,9 +253,6 @@ class Notebook {
 		document.dispatchEvent(new CustomEvent("minuet:notes"));
 		if (!this.grid) return;
 		const searching = !!this.search.value.trim();
-		document.querySelectorAll("[data-notes-scope]").forEach(button => {
-			button.setAttribute("aria-pressed", String(!searching && button.dataset.notesScope === this.scope));
-		});
 		const labels = this.labels;
 		if (this.label && !labels.some(label => label.toLowerCase() === this.label.toLowerCase())) this.label = null;
 		this.labelRow.replaceChildren(...(labels.length ? [null, ...labels] : []).map(label => el("button", {
@@ -276,17 +263,27 @@ class Notebook {
 		}, label === null ? "All labels" : label)));
 
 		const notes = this.visibleNotes();
-		if (notes.length) {
-			this.grid.replaceChildren(...notes.map(note => this._card(note)));
+		if (!notes.length) {
+			let message = "Notes you add appear here.";
+			if (searching) message = "No notes match your search.";
+			else if (this.label) message = `No notes labelled “${this.label}”.`;
+			this.grid.replaceChildren(el("p", { class: "empty-state" }, message));
 			return;
 		}
-		let message = "Notes you add appear here.";
-		if (searching) message = "No notes match your search.";
-		else if (this.label) message = `No notes labelled “${this.label}” here.`;
-		else if (this.scope === "home" && this.store.items.length) {
-			message = "Nothing on your Notes home yet. Open “All notes” and pin the notes you want to see here.";
+		const pinned = notes.filter(note => note.pinned);
+		const unpinned = notes.filter(note => !note.pinned);
+		const sections = [];
+		if (pinned.length) {
+			sections.push(el("div", { class: "notes-section-label" }, "Pinned"));
+			sections.push(el("div", { class: "notes-grid" }, pinned.map(note => this._card(note))));
 		}
-		this.grid.replaceChildren(el("p", { class: "empty-state" }, message));
+		if (pinned.length && unpinned.length) {
+			sections.push(el("div", { class: "notes-divider", role: "separator" }, el("span", {}, "Others")));
+		}
+		if (unpinned.length) {
+			sections.push(el("div", { class: "notes-grid" }, unpinned.map(note => this._card(note))));
+		}
+		this.grid.replaceChildren(...sections);
 	}
 
 	_card(note) {
@@ -298,7 +295,7 @@ class Notebook {
 			onclick: open,
 			onkeydown: event => { if (event.key === "Enter" && event.target === card) open(); },
 		});
-		const pinLabel = note.pinned ? "Remove from Notes home" : "Show on Notes home";
+		const pinLabel = note.pinned ? "Unpin note" : "Pin note";
 		card.append(el("button", {
 			type: "button",
 			class: "note-pin",
@@ -349,11 +346,9 @@ class Notebook {
 	/* ---------- Editor ---------- */
 
 	create(type) {
-		// A note created while looking at the home is put on the home, so it doesn't vanish on save.
-		const pinned = this.scope === "home";
 		const labels = this.label ? [this.label] : [];
 		const items = type === "list" ? [{ id: crypto.randomUUID(), text: "", done: false }] : [];
-		this._edit({ id: crypto.randomUUID(), type, title: "", text: "", items, color: "default", labels, pinned, createdAt: Date.now() }, true);
+		this._edit({ id: crypto.randomUUID(), type, title: "", text: "", items, color: "default", labels, pinned: false, createdAt: Date.now() }, true);
 	}
 
 	open(id) {
@@ -433,7 +428,8 @@ class Notebook {
 
 		const pin = this._part("pin");
 		pin.setAttribute("aria-pressed", String(!!draft.pinned));
-		pin.title = draft.pinned ? "Remove from Notes home" : "Show on Notes home";
+		pin.title = draft.pinned ? "Unpin note" : "Pin note";
+		pin.setAttribute("aria-label", pin.title);
 
 		this._part("when").hidden = !draft.calendar;
 		const [date = "", time = ""] = (draft.due || "").split("T");

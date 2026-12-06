@@ -5,6 +5,7 @@
 
 body {
   height: 100vh;
+  height: 100dvh;
   margin: 0;
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   color: var(--text-main);
@@ -125,7 +126,7 @@ textarea {
   gap: 0.75rem;
 }
 
-/* Two-or-more-way toggle (Home / All notes, Month / Week / Day). */
+/* Two-or-more-way toggle (Month / Week / Day, Event / Task, Theme). */
 .segmented {
   display: inline-flex;
 }
@@ -314,7 +315,7 @@ textarea {
   flex-shrink: 0;
 }
 
-
+/* ---------- Soft surfaces ----------
  * The page and its panels are one surface (--surface, from the theme), shaped with two shadows:
  * dark on the bottom right and light on the top left. Raised things stand out of the surface,
  * pressed things (fields, switch tracks) sink into it. */
@@ -357,8 +358,74 @@ textarea {
   box-shadow: var(--pressed);
 }
 
+/* Custom checkboxes: rounded soft-surface boxes with a smooth check mark. */
 input[type="checkbox"] {
-  accent-color: var(--btn-primary-strong);
+  --check-accent: var(--btn-primary-strong);
+  --check-fg: var(--btn-text);
+  --check-size: 1.05rem;
+  appearance: none;
+  -webkit-appearance: none;
+  flex: none;
+  position: relative;
+  display: inline-grid;
+  place-content: center;
+  width: var(--check-size);
+  height: var(--check-size);
+  margin: 0;
+  border: 1.5px solid var(--text-muted);
+  border-radius: 5px;
+  background-color: var(--surface);
+  box-shadow: inset 1.5px 1.5px 3px var(--shadow-dark), inset -1.5px -1.5px 3px var(--shadow-light);
+  cursor: pointer;
+  vertical-align: middle;
+  transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease, transform 0.1s ease;
+}
+
+input[type="checkbox"]::after {
+  content: "";
+  width: calc(var(--check-size) * 0.32);
+  height: calc(var(--check-size) * 0.56);
+  margin-top: calc(var(--check-size) * -0.1);
+  border: solid var(--check-fg);
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg) scale(0);
+  opacity: 0;
+  transition: transform 0.14s ease, opacity 0.12s ease;
+}
+
+input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--check-accent);
+}
+
+input[type="checkbox"]:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+input[type="checkbox"]:checked {
+  border-color: var(--check-accent);
+  background-color: var(--check-accent);
+  box-shadow: 1.5px 1.5px 4px var(--shadow-dark), -1px -1px 3px var(--shadow-light);
+}
+
+input[type="checkbox"]:checked::after {
+  transform: rotate(45deg) scale(1);
+  opacity: 1;
+}
+
+input[type="checkbox"]:disabled {
+  cursor: default;
+  opacity: 0.72;
+  box-shadow: none;
+}
+
+dialog input[type="checkbox"] {
+  background-color: var(--bg-card);
+  box-shadow: none;
+}
+
+dialog input[type="checkbox"]:checked {
+  background-color: var(--check-accent);
+  box-shadow: none;
 }
 
 /* The page's main buttons are raised, and press in when clicked. */

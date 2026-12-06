@@ -28,17 +28,17 @@
   <script src="js/tasks-core.js?v=3" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
-  <script src="js/notebook.js?v=12" defer></script>
+  <script src="js/notebook.js?v=13" defer></script>
   <script src="js/todolist.js?v=9" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=5" defer></script>
   <script src="js/settings.js?v=2" defer></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=7">
+  <link rel="stylesheet" href="assets/css/styles.css?v=9">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=7">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=6">
-  <link rel="stylesheet" href="assets/css/main_page.css?v=14">
-  <link rel="stylesheet" href="assets/css/notebook.css?v=11">
-  <link rel="stylesheet" href="assets/css/calendar.css?v=7">
+  <link rel="stylesheet" href="assets/css/main_page.css?v=15">
+  <link rel="stylesheet" href="assets/css/notebook.css?v=14">
+  <link rel="stylesheet" href="assets/css/calendar.css?v=8">
   <link rel="stylesheet" href="assets/css/settings.css?v=2">
   <script>
     if ('serviceWorker' in navigator) {
@@ -156,11 +156,10 @@
         <!-- NOTES -->
         <section class="view view-notes" data-view="notes" hidden>
           <div class="notes-toolbar">
-            <div class="segmented" role="group" aria-label="Which notes to show">
-              <button type="button" data-notes-scope="home">Home</button>
-              <button type="button" data-notes-scope="all">All notes</button>
-            </div>
-            <input type="search" id="notes-search" placeholder="Search all notes" aria-label="Search all notes">
+            <label class="notes-search-wrap">
+              <span id="notes-search-icon" class="notes-search-icon" aria-hidden="true"></span>
+              <input type="search" id="notes-search" placeholder="Search notes" aria-label="Search notes">
+            </label>
           </div>
           <div class="note-composer">
             <button type="button" id="notes-new-text" class="note-composer-text">Take a note...</button>
@@ -168,7 +167,7 @@
             <button type="button" id="notes-new-markdown" class="icon-button" title="New Markdown note" aria-label="New Markdown note"></button>
           </div>
           <div id="notes-labels" class="chip-row" aria-label="Filter by label"></div>
-          <div id="notes-grid" class="notes-grid"></div>
+          <div id="notes-grid" class="notes-sections"></div>
         </section>
 
         <!-- CALENDAR -->
@@ -247,7 +246,7 @@
         <form id="note-form">
           <div class="note-head">
             <input type="text" id="note-title" placeholder="Title" aria-label="Title">
-            <button type="button" id="note-pin" class="icon-button note-pin-toggle" aria-label="Show on Notes home"></button>
+            <button type="button" id="note-pin" class="icon-button note-pin-toggle" aria-label="Pin note"></button>
             <button type="submit" class="primary note-done" title="Save and close (Esc)">Done</button>
           </div>
           <div id="note-format" class="note-format" role="toolbar" aria-label="Formatting">
