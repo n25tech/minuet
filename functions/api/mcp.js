@@ -73,12 +73,22 @@ async function handle(ctx, message) {
         case 'tools/list':
             // Only what this token can use: a read-only token never sees the write tools.
             return rpcResult(id, {
-                tools: TOOLS.filter(tool => ctx.auth.scopes.includes(tool.scope)).map(tool => ({
-                    name: tool.name,
-                    description: tool.description,
-                    inputSchema: tool.inputSchema,
-                    annotations: { readOnlyHint: tool.scope === 'read', destructiveHint: tool.scope === 'manage' },
-                })),
+                tools: TOOLS.filter(tool => ctx.auth.scopes.includes(tool.scope)).map(tool => {
+                    const readOnly = tool.scope === 'read';
+                    return {
+                        name: tool.name,
+                        title: tool.title,
+                        description: tool.description,
+                        inputSchema: tool.inputSchema,
+                        annotations: {
+                            title: tool.title,
+                            readOnlyHint: readOnly,
+                            destructiveHint: !!tool.destructive,
+                            idempotentHint: readOnly || !!tool.idempotent,
+                            openWorldHint: false,
+                        },
+                    };
+                }),
             });
         case 'tools/call':
             return rpcResult(id, await callTool(ctx, params));

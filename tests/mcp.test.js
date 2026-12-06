@@ -349,3 +349,23 @@ test('Notes support priority via create_note, update_note, list_notes, and get_n
     assert.strictEqual((await call(token, 'get_note', { id: created.id })).priority, 'none');
     await assert.rejects(call(token, 'update_note', { id: created.id, priority: 'urgent' }), /must be one of/);
 });
+
+test('Every MCP tool declares complete directory-ready annotations', async () => {
+    const { newToken, rpc } = await setup();
+    const token = (await newToken(ALL)).token;
+    const { result } = await (await rpc(token, 'tools/list')).json();
+    assert.strictEqual(result.tools.length, 18);
+    for (const tool of result.tools) {
+        assert.ok(typeof tool.title === 'string' && tool.title.length > 0, `${tool.name} missing title`);
+        assert.strictEqual(tool.annotations.title, tool.title);
+        for (const hint of ['readOnlyHint', 'destructiveHint', 'idempotentHint', 'openWorldHint']) {
+            assert.strictEqual(typeof tool.annotations[hint], 'boolean', `${tool.name} missing ${hint}`);
+        }
+        assert.strictEqual(tool.annotations.openWorldHint, false);
+    }
+    const byName = Object.fromEntries(result.tools.map(t => [t.name, t.annotations]));
+    assert.deepStrictEqual(byName.list_notes, { title: 'List notes', readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    assert.deepStrictEqual(byName.create_note, { title: 'Create note', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+    assert.deepStrictEqual(byName.update_note, { title: 'Update note', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    assert.deepStrictEqual(byName.delete_note, { title: 'Delete note', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
+});

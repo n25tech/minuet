@@ -200,6 +200,7 @@ const TASK_PROPERTIES = {
 export const TOOLS = [
     {
         name: 'get_context',
+        title: 'Get workspace context',
         scope: 'read',
         description: 'Start here. Returns the current local date and time, the user\'s time zone, what this token may do, the scheduling rules, and the labels in use.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -227,6 +228,7 @@ export const TOOLS = [
     },
     {
         name: 'list_schedule',
+        title: 'List schedule',
         scope: 'read',
         description: 'Everything on the calendar between two dates (inclusive, at most 92 days): events, notes and to-dos, with repeating tasks expanded into their occurrences.',
         inputSchema: {
@@ -262,6 +264,7 @@ export const TOOLS = [
     },
     {
         name: 'find_free_time',
+        title: 'Find free time',
         scope: 'read',
         description: 'Free slots of at least the given length between two dates (inclusive, at most 31 days), within the given hours of each day. Past times today are skipped.',
         inputSchema: {
@@ -309,6 +312,7 @@ export const TOOLS = [
     },
     {
         name: 'list_notes',
+        title: 'List notes',
         scope: 'read',
         description: 'The user\'s notes, in brief. Optionally filter by words they contain or by label. Use get_note for the full text or entries.',
         inputSchema: {
@@ -342,6 +346,7 @@ export const TOOLS = [
     },
     {
         name: 'get_note',
+        title: 'Get note',
         scope: 'read',
         description: 'One note in full: its text, or its checklist entries with their ids.',
         inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
@@ -351,6 +356,7 @@ export const TOOLS = [
     },
     {
         name: 'list_todos',
+        title: 'List to-dos',
         scope: 'read',
         description: 'The user\'s to-do list (the checklist on the Pomodoro page), including which to-do they are working on now.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
@@ -361,6 +367,7 @@ export const TOOLS = [
     },
     {
         name: 'list_history',
+        title: 'List change history',
         scope: 'read',
         description: 'Recent changes made through access tokens (newest first), each with an id that undo_change accepts.',
         inputSchema: { type: 'object', properties: { limit: { type: 'integer', minimum: 1, maximum: 100 } }, additionalProperties: false },
@@ -370,6 +377,7 @@ export const TOOLS = [
     },
     {
         name: 'add_event',
+        title: 'Add calendar event or task',
         scope: 'suggest',
         description: 'Add a calendar event or task (pass type: "task" for a task that can be completed and rolls over if unfinished). Give start as YYYY-MM-DD for all-day or YYYY-MM-DDTHH:MM for timed (end defaults to one hour later).',
         inputSchema: {
@@ -420,7 +428,9 @@ export const TOOLS = [
     },
     {
         name: 'update_event',
+        title: 'Update calendar event or task',
         scope: 'suggest',
+        idempotent: true,
         description: 'Change a calendar event or task (the whole series if it repeats). Only the fields you pass change; moving start alone keeps its length. To mark one occurrence of a repeating task done/undone, pass “done” and “occurrence”.',
         inputSchema: {
             type: 'object',
@@ -516,6 +526,7 @@ export const TOOLS = [
     },
     {
         name: 'add_todo',
+        title: 'Add to-do',
         scope: 'suggest',
         description: 'Add a to-do to the user\'s to-do list (or an entry to another checklist note via note_id). Give “due” to also put it on the calendar.',
         inputSchema: {
@@ -544,7 +555,9 @@ export const TOOLS = [
     },
     {
         name: 'update_todo',
+        title: 'Update to-do',
         scope: 'suggest',
+        idempotent: true,
         description: 'Change a to-do or checklist entry: its text, whether it is done, or its place on the calendar. Only the fields you pass change.',
         inputSchema: {
             type: 'object',
@@ -583,6 +596,7 @@ export const TOOLS = [
     },
     {
         name: 'create_note',
+        title: 'Create note',
         scope: 'suggest',
         description: 'Create a note: plain text, Markdown (pass markdown: true), or a checklist if you pass “entries”. Give “due” to put the whole note on the calendar.',
         inputSchema: {
@@ -634,7 +648,9 @@ export const TOOLS = [
     },
     {
         name: 'update_note',
+        title: 'Update note',
         scope: 'suggest',
+        idempotent: true,
         description: 'Change a note\'s title, text, labels, colour, priority, pin, or its place on the calendar. Only the fields you pass change. Use the to-do tools for checklist entries.',
         inputSchema: {
             type: 'object',
@@ -682,7 +698,9 @@ export const TOOLS = [
     },
     {
         name: 'reschedule_task',
+        title: 'Reschedule calendar item',
         scope: 'suggest',
+        idempotent: true,
         description: 'Move anything on the calendar to a new start, by the task_id from list_schedule; its length is kept. For one occurrence of a repeating task, also pass “occurrence” (the new start must be on that same day).',
         inputSchema: {
             type: 'object',
@@ -737,7 +755,9 @@ export const TOOLS = [
     },
     {
         name: 'delete_event',
+        title: 'Delete calendar event or task',
         scope: 'manage',
+        destructive: true,
         description: 'Delete a calendar event or task (the whole series if it repeats).',
         inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
         run(ctx, args) {
@@ -753,7 +773,9 @@ export const TOOLS = [
     },
     {
         name: 'delete_todo',
+        title: 'Delete to-do',
         scope: 'manage',
+        destructive: true,
         description: 'Delete a to-do or checklist entry. To just tick it off, use update_todo with done: true instead.',
         inputSchema: {
             type: 'object',
@@ -775,7 +797,9 @@ export const TOOLS = [
     },
     {
         name: 'delete_note',
+        title: 'Delete note',
         scope: 'manage',
+        destructive: true,
         description: 'Delete a note. The to-do list and the distraction diary can\'t be deleted.',
         inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
         run(ctx, args) {
@@ -790,7 +814,9 @@ export const TOOLS = [
     },
     {
         name: 'undo_change',
+        title: 'Undo change',
         scope: 'manage',
+        destructive: true,
         description: 'Undo one earlier change made through a token, by its id from list_history or from a write tool\'s “change_id”. Everything that change touched goes back to how it was before it.',
         inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
         run(ctx, args) {

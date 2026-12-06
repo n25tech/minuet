@@ -40,6 +40,8 @@ test('Discovery endpoints return RFC 9728 / 8414 metadata with open CORS', async
     assert.strictEqual(as.token_endpoint, `${ORIGIN}/api/oauth/token`);
     assert.strictEqual(as.registration_endpoint, `${ORIGIN}/api/oauth/register`);
     assert.deepStrictEqual(as.code_challenge_methods_supported, ['S256']);
+    assert.strictEqual(as.op_policy_uri, `${ORIGIN}/privacy`);
+    assert.strictEqual(as.op_tos_uri, `${ORIGIN}/terms`);
     assert.strictEqual(wellKnown.onRequestOptions().status, 204);
     assert.strictEqual(wellKnown.onRequestGet({ request: new Request(`${ORIGIN}/.well-known/nope`) }).status, 404);
 });
