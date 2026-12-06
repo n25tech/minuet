@@ -8,14 +8,13 @@
 .notes-toolbar {
   display: flex;
   flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
   gap: 0.6rem;
 }
 
 #notes-search {
-  flex: 1;
-  min-width: 10rem;
-  max-width: 28rem;
+  width: min(36rem, 100%);
 }
 
 /* "Take a note..." bar, as at the top of Keep. */
@@ -75,14 +74,49 @@ button.icon-button:has(.icon) {
   --swatch: var(--note-bg);
 }
 
-/* Masonry-style columns, like Keep. */
+/* Pinned and unpinned note sections, each in masonry-style columns like Keep. */
+.notes-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.notes-section-label {
+  margin: 0.1rem 0 0.25rem 0.25rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.notes-divider {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin: 0.15rem 0 0.75rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.notes-divider::before,
+.notes-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background-color: var(--border);
+}
+
 .notes-grid {
   columns: 16rem;
   column-gap: 1.4rem;
 }
 
-.notes-grid .empty-state {
-  column-span: all;
+.notes-sections .empty-state {
+  text-align: center;
 }
 
 /* Each note is a raised piece of surface in its own tint. */
