@@ -21,9 +21,10 @@ const isDateTime = value => typeof value === 'string' && DATETIME.test(value) &&
 const REPEATS = ['none', 'daily', 'weekly', 'monthly', 'yearly'];
 const STATUSES = ['suggested', 'committed'];
 const EVENT_TYPES = ['event', 'task'];
-const EVENT_COLORS = ['green', 'blue', 'red', 'orange', 'purple', 'slate'];
+const EVENT_COLORS = ['green', 'blue', 'teal', 'purple', 'orange', 'rose', 'red', 'slate'];
 const NOTE_COLORS = ['default', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple'];
 const PRIORITIES = ['none', 'low', 'medium', 'high'];
+const randomEventColor = () => EVENT_COLORS[Math.floor(Math.random() * EVENT_COLORS.length)];
 const todayOf = ctx => startOfDay(parseLocal(ctx.now));
 
 /* ---------- Argument checks ---------- */
@@ -145,6 +146,7 @@ const eventView = event => ({
     repeat: repeatOf(event),
     ...(event.repeat && event.repeat.until ? { until: event.repeat.until } : {}),
     status: statusOf(event),
+    priority: normalizePriority(event.priority) || 'none',
     color: event.color || EVENT_COLORS[0],
     ...(event.type === 'task' ? (event.repeat ? { completed: event.completed || [] } : { done: !!event.done }) : {}),
     ...(event.description ? { description: event.description } : {}),
@@ -254,6 +256,9 @@ export const TOOLS = [
                     end: task.allDay ? toYMD(addDays(finish, -1)) : toLocalISO(finish),
                     all_day: !!task.allDay,
                     status: statusOf(task),
+                    ...((task.note ? normalizePriority(task.note.priority) : normalizePriority(task.priority))
+                        ? { priority: task.note ? normalizePriority(task.note.priority) : normalizePriority(task.priority) }
+                        : {}),
                     ...(task.repeat ? { repeat: task.repeat.freq, occurrence: key } : {}),
                     ...(task.type === 'task' ? { done: !!done, ...(rolledOver ? { rescheduled_from: key } : {}) } : {}),
                     ...(task.item ? { done: !!task.item.done, note_id: task.note.id, todo_id: task.item.id } : {}),
@@ -390,9 +395,10 @@ export const TOOLS = [
                 repeat: { type: 'string', enum: REPEATS },
                 until: whenSchema('Last date a repeating entry occurs, YYYY-MM-DD.'),
                 status: TASK_PROPERTIES.status,
+                priority: { type: 'string', enum: PRIORITIES, description: 'none (default), low, medium, or high.' },
                 done: { type: 'boolean', description: 'For a non-repeating task only: whether it is already completed.' },
                 description: { type: 'string' },
-                color: { type: 'string', enum: EVENT_COLORS },
+                color: { type: 'string', enum: EVENT_COLORS, description: 'Optional; picked randomly when left out.' },
             },
             required: ['title', 'start'],
             additionalProperties: false,
@@ -402,6 +408,7 @@ export const TOOLS = [
             const repeat = choice(args, 'repeat', REPEATS) || 'none';
             const until = when(args, 'until', { dateOnly: true });
             const status = choice(args, 'status', STATUSES) || 'suggested';
+            const priority = choice(args, 'priority', PRIORITIES);
             if (args.done !== undefined) {
                 if (typeof args.done !== 'boolean') throw new ToolError('“done” must be true or false.');
                 if (type !== 'task') throw new ToolError('“done” is only for calendar tasks (pass type: "task").');
@@ -413,7 +420,8 @@ export const TOOLS = [
                 ...(type === 'task' ? { type: 'task' } : {}),
                 title: text(args, 'title', { required: true }).trim(),
                 description: (text(args, 'description', { max: 5000 }) || '').trim(),
-                color: choice(args, 'color', EVENT_COLORS) || EVENT_COLORS[0],
+                color: choice(args, 'color', EVENT_COLORS) || randomEventColor(),
+                ...(priority && priority !== 'none' ? { priority } : {}),
                 ...eventTimes(args, null),
                 status,
                 repeat: repeat === 'none' ? null : { freq: repeat, until: until || null },
@@ -443,6 +451,7 @@ export const TOOLS = [
                 repeat: { type: 'string', enum: REPEATS },
                 until: whenSchema('Last date it occurs, YYYY-MM-DD; "" for no end.'),
                 status: TASK_PROPERTIES.status,
+                priority: { type: 'string', enum: PRIORITIES },
                 done: { type: 'boolean', description: 'For calendar tasks: mark completed or not completed.' },
                 occurrence: whenSchema('For repeating tasks with “done”: the occurrence key YYYY-MM-DD from list_schedule.'),
                 description: { type: 'string' },
@@ -457,6 +466,7 @@ export const TOOLS = [
             const title = text(args, 'title');
             const description = text(args, 'description', { max: 5000 });
             const color = choice(args, 'color', EVENT_COLORS);
+            const priority = choice(args, 'priority', PRIORITIES);
             const repeat = choice(args, 'repeat', REPEATS);
             const until = when(args, 'until', { dateOnly: true });
             const status = choice(args, 'status', STATUSES);
@@ -468,7 +478,7 @@ export const TOOLS = [
                 const event = draft.events.find(candidate => candidate.id === id);
                 if (!event) throw new ToolError(`There is no event with id “${id}”. Use list_schedule to find events.`);
                 const completionOnly = args.done !== undefined && type === undefined && title === undefined && description === undefined
-                    && color === undefined && repeat === undefined && until === undefined && status === undefined
+                    && color === undefined && priority === undefined && repeat === undefined && until === undefined && status === undefined
                     && args.start === undefined && args.end === undefined;
                 if (event.status === 'committed' && !completionOnly) requireManage(ctx, 'Changing a committed task');
                 if (status === 'committed' && event.status !== 'committed') requireManage(ctx, 'Committing a task to a fixed time');
@@ -478,6 +488,10 @@ export const TOOLS = [
                 if (title !== undefined) next.title = title.trim();
                 if (description !== undefined) next.description = description.trim();
                 if (color) next.color = color;
+                if (priority !== undefined) {
+                    if (priority === 'none') delete next.priority;
+                    else next.priority = priority;
+                }
                 if (status) next.status = status;
                 if (repeat !== undefined) next.repeat = repeat === 'none' ? null : { freq: repeat, until: (event.repeat && event.repeat.until) || null };
                 if (until !== undefined && next.repeat) next.repeat = { ...next.repeat, until: until || null };

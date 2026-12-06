@@ -35,6 +35,15 @@
   --bg-subtle-hover: #282828;
   --bg-today: #212819;
   --mix-base: #232323;
+  /* Refined calendar event & task colours */
+  --cal-green: #588234;
+  --cal-blue: #3f76b8;
+  --cal-teal: #2a877e;
+  --cal-purple: #7d5db8;
+  --cal-orange: #c47228;
+  --cal-rose: #bf5879;
+  --cal-red: #bf4943;
+  --cal-slate: #627079;
 
   --note-default: var(--surface);
   --note-red: #3a2c2a;
