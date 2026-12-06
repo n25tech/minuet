@@ -29,16 +29,57 @@
   font-weight: 600;
 }
 
-/* Event colours */
-[data-color="green"] { --event: #5f7f2a; }
-[data-color="blue"] { --event: #2f6fb7; }
-[data-color="red"] { --event: #c0392b; }
-[data-color="orange"] { --event: #b9610c; }
-[data-color="purple"] { --event: #7b4bb0; }
-[data-color="slate"] { --event: #545f66; }
+/* Event & task colours (theme-tuned in light_theme.css / dark_theme.css) */
+[data-color="green"] { --event: var(--cal-green); }
+[data-color="blue"] { --event: var(--cal-blue); }
+[data-color="teal"] { --event: var(--cal-teal); }
+[data-color="purple"] { --event: var(--cal-purple); }
+[data-color="orange"] { --event: var(--cal-orange); }
+[data-color="rose"] { --event: var(--cal-rose); }
+[data-color="red"] { --event: var(--cal-red); }
+[data-color="slate"] { --event: var(--cal-slate); }
 
 #event-colors .swatch {
   --swatch: var(--event);
+}
+
+.event-dialog .cal-priority-picker {
+  align-self: flex-start;
+}
+
+.event-dialog .cal-priority-picker button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  font-size: 0.85rem;
+}
+
+.cal-prio-dot {
+  flex: none;
+  width: 0.45rem;
+  height: 0.45rem;
+  margin-left: auto;
+  border-radius: 50%;
+  background-color: var(--prio);
+  box-shadow: 0 0 0 1.5px var(--bg-card);
+}
+
+.cal-chip.solid.committed .cal-prio-dot,
+.cal-block.committed:not(.note):not(.todo) .cal-prio-dot {
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.9);
+}
+
+.cal-block .cal-prio-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  margin-left: 0;
+}
+
+.cal-block.short .cal-prio-dot {
+  position: static;
+  margin-left: auto;
 }
 
 /* ---------- Month ---------- */
@@ -131,6 +172,12 @@
 
 .cal-chip:hover {
   background-color: var(--bg-hover);
+}
+
+.cal-chip > span:not(.cal-dot):not(.cal-prio-dot) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .cal-chip.solid {
@@ -295,6 +342,17 @@
 
 .cal-block.committed:not(.note):not(.todo) {
   border-left: 4px solid rgba(0, 0, 0, 0.35);
+}
+
+/* Priority accent stripe on calendar chips and blocks (distinct from the item's colour). */
+.cal-chip.solid[data-priority],
+.cal-block[data-priority] {
+  border-left: 4px solid var(--prio);
+}
+
+.cal-chip.solid.suggested[data-priority],
+.cal-block.suggested[data-priority] {
+  border-left-style: solid;
 }
 
 /* ---------- Week / day ---------- */

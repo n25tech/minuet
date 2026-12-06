@@ -46,6 +46,15 @@
   --bg-today: #f5f9ee;
   /* What light event tints are mixed towards. */
   --mix-base: #ffffff;
+  /* Refined calendar event & task colours */
+  --cal-green: #4f7a28;
+  --cal-blue: #3468a8;
+  --cal-teal: #237c73;
+  --cal-purple: #6f52a8;
+  --cal-orange: #c26a1b;
+  --cal-rose: #b84b6e;
+  --cal-red: #b83b36;
+  --cal-slate: #56636b;
 
   /* Note colours: muted tints close to the surface, so a coloured note is still a soft surface. */
   --note-default: var(--surface);

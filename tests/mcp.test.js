@@ -369,3 +369,20 @@ test('Every MCP tool declares complete directory-ready annotations', async () =>
     assert.deepStrictEqual(byName.update_note, { title: 'Update note', readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
     assert.deepStrictEqual(byName.delete_note, { title: 'Delete note', readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false });
 });
+
+test('Calendar events and tasks support priority and expanded colour palette via MCP', async () => {
+    const { newToken, call } = await setup();
+    const token = (await newToken(['read', 'suggest'])).token;
+    const ev = await call(token, 'add_event', { type: 'task', title: 'Deploy release', start: day, priority: 'high', color: 'teal' });
+    assert.deepStrictEqual([ev.event.priority, ev.event.color], ['high', 'teal']);
+    const sched = await call(token, 'list_schedule', { from: day, to: day });
+    assert.strictEqual(sched.occurrences.find(o => o.task_id === ev.id).priority, 'high');
+
+    const updated = await call(token, 'update_event', { id: ev.id, priority: 'low', color: 'rose' });
+    assert.deepStrictEqual([updated.event.priority, updated.event.color], ['low', 'rose']);
+
+    const cleared = await call(token, 'update_event', { id: ev.id, priority: 'none' });
+    assert.strictEqual(cleared.event.priority, 'none');
+    const schedAfter = await call(token, 'list_schedule', { from: day, to: day });
+    assert.strictEqual('priority' in schedAfter.occurrences.find(o => o.task_id === ev.id), false);
+});

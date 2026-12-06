@@ -31,14 +31,14 @@
   <script src="js/notebook.js?v=14" defer></script>
   <script src="js/todolist.js?v=9" defer></script>
   <script src="js/diary.js?v=2" defer></script>
-  <script src="js/calendar.js?v=6" defer></script>
+  <script src="js/calendar.js?v=7" defer></script>
   <script src="js/settings.js?v=3" defer></script>
   <link rel="stylesheet" href="assets/css/styles.css?v=9">
-  <link rel="stylesheet" href="assets/css/light_theme.css?v=8">
-  <link rel="stylesheet" href="assets/css/dark_theme.css?v=7">
+  <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
+  <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
   <link rel="stylesheet" href="assets/css/main_page.css?v=15">
   <link rel="stylesheet" href="assets/css/notebook.css?v=15">
-  <link rel="stylesheet" href="assets/css/calendar.css?v=8">
+  <link rel="stylesheet" href="assets/css/calendar.css?v=9">
   <link rel="stylesheet" href="assets/css/settings.css?v=2">
   <script>
     if ('serviceWorker' in navigator) {
@@ -357,6 +357,11 @@
             </label>
             <label class="field" id="event-until-field">Until (optional)
               <input type="date" id="event-until">
+            </label>
+          </div>
+          <div class="field-row">
+            <label class="field">Priority
+              <div id="event-priority" class="segmented cal-priority-picker" role="group" aria-label="Priority"></div>
             </label>
           </div>
           <div id="event-colors" class="swatches" role="group" aria-label="Colour"></div>

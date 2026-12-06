@@ -3,11 +3,12 @@
  * entries that were added to the calendar (read live from notebook.js, never copied).
  *
  * Calendar items are { id, type: "event" | "task", title, start, end, allDay, repeat, exdates, moves,
- * done, completed, status, color, description, updatedAt } (formats in calendar-core.js), synced to
- * the backend when signed in (see sync.js) and stored in localStorage otherwise.
+ * done, completed, status, priority, color, description, updatedAt } (formats in calendar-core.js),
+ * synced to the backend when signed in (see sync.js) and stored in localStorage otherwise.
  */
 
-const EVENT_COLORS = ["green", "blue", "red", "orange", "purple", "slate"];
+const EVENT_COLORS = ["green", "blue", "teal", "purple", "orange", "rose", "red", "slate"];
+const CAL_PRIORITY_LABELS = { "": "None", low: "Low", medium: "Medium", high: "High" };
 const CALENDAR_VIEWS = ["month", "week", "day"];
 const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const HOUR_HEIGHT = 48;   // px per hour in the week/day grid (matches --hour-height in calendar.css)
@@ -87,6 +88,19 @@ class CalendarView {
 
 	/* ---------- Data ---------- */
 
+	_fallbackColor(id) {
+		let h = 2166136261;
+		for (const ch of String(id || "")) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+		return EVENT_COLORS[(h >>> 0) % EVENT_COLORS.length];
+	}
+
+	_randomColor() {
+		const pool = EVENT_COLORS.filter(color => color !== this.lastRandomColor);
+		const picked = pool[Math.floor(Math.random() * pool.length)] || EVENT_COLORS[0];
+		this.lastRandomColor = picked;
+		return picked;
+	}
+
 	/* Everything shown in [start, end): event/task occurrences and calendar to-dos, in one shape. */
 	occurrences(start, end) {
 		const today = startOfDay(new Date());
@@ -98,14 +112,16 @@ class CalendarView {
 			title: occurrence.event.title || "(No title)",
 			allDay: !!occurrence.event.allDay,
 			committed: occurrence.event.status === "committed",
-			color: EVENT_COLORS.includes(occurrence.event.color) ? occurrence.event.color : EVENT_COLORS[0],
+			priority: normalizePriority(occurrence.event.priority),
+			color: EVENT_COLORS.includes(occurrence.event.color) ? occurrence.event.color : this._fallbackColor(occurrence.event.id),
 		}));
 		// Notes, and single checklist entries, that were added to the calendar.
 		for (const occurrence of expandEvents(notebook.calendarEntries(), start, end, today)) {
 			const entry = occurrence.event;
-			items.push({ ...occurrence, entry, title: entry.title, allDay: entry.allDay, committed: entry.status === "committed" });
+			const priority = !entry.item && entry.note ? normalizePriority(entry.note.priority) : "";
+			items.push({ ...occurrence, entry, title: entry.title, allDay: entry.allDay, committed: entry.status === "committed", priority });
 		}
-		return items.sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start));
+		return items.sort((a, b) => (b.allDay - a.allDay) || (a.start - b.start) || (priorityRank(b) - priorityRank(a)));
 	}
 
 	/* ---------- Rendering ---------- */
@@ -156,15 +172,20 @@ class CalendarView {
 		return occurrences.filter(occurrence => occurrence.start < next && occurrence.end > day);
 	}
 
-	_taskTooltip(occurrence, range) {
+	_itemTooltip(occurrence, range) {
 		const parts = [occurrence.title];
 		if (range) parts.push(range);
+		if (occurrence.priority) parts.push(`${CAL_PRIORITY_LABELS[occurrence.priority]} priority`);
 		if (occurrence.rolledOver) {
 			const original = parseLocal(occurrence.key).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 			parts.push(`Rescheduled from ${original}`);
 		}
 		if (range) parts.push(occurrence.committed ? "Committed" : "Suggested");
 		return parts.join("\n");
+	}
+
+	_prioDot(priority) {
+		return priority ? el("span", { class: "cal-prio-dot", "aria-hidden": "true" }) : null;
 	}
 
 	_taskCheckbox(occurrence) {
@@ -183,13 +204,14 @@ class CalendarView {
 		const solid = occurrence.allDay || occurrence.end - occurrence.start >= DAY_MS;
 		const startsToday = !day || toYMD(occurrence.start) === toYMD(day);
 		const time = solid || !startsToday ? "" : formatTime(occurrence.start) + " ";
+		const dataset = { color: occurrence.color, ...(occurrence.priority ? { priority: occurrence.priority } : {}) };
 		if (occurrence.isTask) {
 			return el("div", {
 				role: "button",
 				tabIndex: 0,
 				class: "cal-chip task" + (solid ? " solid" : "") + (occurrence.done ? " complete" : "") + (occurrence.committed ? " committed" : " suggested"),
-				dataset: { color: occurrence.color },
-				title: this._taskTooltip(occurrence),
+				dataset,
+				title: this._itemTooltip(occurrence),
 				onclick: event => { event.stopPropagation(); this.editEvent(occurrence); },
 				onkeydown: event => {
 					if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
@@ -197,15 +219,15 @@ class CalendarView {
 						this.editEvent(occurrence);
 					}
 				},
-			}, this._taskCheckbox(occurrence), el("span", {}, time + occurrence.title));
+			}, this._taskCheckbox(occurrence), el("span", {}, time + occurrence.title), this._prioDot(occurrence.priority));
 		}
 		return el("button", {
 			type: "button",
 			class: "cal-chip" + (solid ? " solid" : "") + (occurrence.committed ? " committed" : " suggested"),
-			dataset: { color: occurrence.color },
-			title: occurrence.title,
+			dataset,
+			title: this._itemTooltip(occurrence),
 			onclick: event => { event.stopPropagation(); this.editEvent(occurrence); },
-		}, solid ? null : el("span", { class: "cal-dot" }), time + occurrence.title);
+		}, solid ? null : el("span", { class: "cal-dot" }), el("span", {}, time + occurrence.title), this._prioDot(occurrence.priority));
 	}
 
 	/* A note (opens the note) or a checklist entry (can be ticked off right here). */
@@ -216,14 +238,15 @@ class CalendarView {
 	_entry(occurrence, kind, text, style) {
 		const { note, item } = occurrence.entry;
 		if (!item) {
+			const prio = normalizePriority(note.priority);
 			return el("button", {
 				type: "button",
 				class: `${kind} note` + (occurrence.committed ? " committed" : " suggested"),
 				style,
-				dataset: { color: notebook.noteColor(note) },
-				title: `Note: ${occurrence.title}`,
+				dataset: { color: notebook.noteColor(note), ...(prio ? { priority: prio } : {}) },
+				title: `Note: ${occurrence.title}` + (prio ? `\n${CAL_PRIORITY_LABELS[prio]} priority` : ""),
 				onclick: event => { event.stopPropagation(); notebook.show(note.id); },
-			}, icon("label", 12), el("span", {}, text));
+			}, icon("label", 12), el("span", {}, text), this._prioDot(prio));
 		}
 		return el("label", {
 			class: `${kind} todo` + (item.done ? " complete" : "") + (occurrence.committed ? " committed" : " suggested"),
@@ -325,14 +348,15 @@ class CalendarView {
 		if (occurrence.entry) return this._entry(occurrence, "cal-block", `${occurrence.title} · ${formatTime(occurrence.start)}`, style);
 		// Under 45 minutes there is only room for one line.
 		const short = endMin - startMin < 45;
+		const dataset = { color: occurrence.color, ...(occurrence.priority ? { priority: occurrence.priority } : {}) };
 		if (occurrence.isTask) {
 			return el("div", {
 				role: "button",
 				tabIndex: 0,
 				class: "cal-block task" + (short ? " short" : "") + (occurrence.done ? " complete" : "") + (occurrence.committed ? " committed" : " suggested"),
 				style,
-				dataset: { color: occurrence.color },
-				title: this._taskTooltip(occurrence, range),
+				dataset,
+				title: this._itemTooltip(occurrence, range),
 				onclick: event => { event.stopPropagation(); this.editEvent(occurrence); },
 				onkeydown: event => {
 					if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
@@ -344,16 +368,17 @@ class CalendarView {
 				this._taskCheckbox(occurrence),
 				short
 					? [el("strong", {}, occurrence.title), el("span", {}, formatTime(occurrence.start))]
-					: el("div", { class: "cal-block-text" }, el("strong", {}, occurrence.title), el("span", {}, range)));
+					: el("div", { class: "cal-block-text" }, el("strong", {}, occurrence.title), el("span", {}, range)),
+				this._prioDot(occurrence.priority));
 		}
 		return el("button", {
 			type: "button",
 			class: "cal-block" + (short ? " short" : "") + (occurrence.committed ? " committed" : " suggested"),
 			style,
-			dataset: { color: occurrence.color },
-			title: `${occurrence.title}\n${range}\n${occurrence.committed ? "Committed" : "Suggested"}`,
+			dataset,
+			title: this._itemTooltip(occurrence, range),
 			onclick: event => { event.stopPropagation(); this.editEvent(occurrence); },
-		}, el("strong", {}, occurrence.title), el("span", {}, short ? formatTime(occurrence.start) : range));
+		}, el("strong", {}, occurrence.title), el("span", {}, short ? formatTime(occurrence.start) : range), this._prioDot(occurrence.priority));
 	}
 
 	toggleTask(occurrence) {
@@ -367,13 +392,13 @@ class CalendarView {
 
 	newEvent(start, allDay = false) {
 		const end = allDay ? start : new Date(start.getTime() + 60 * 60 * 1000);
-		this._openDialog(null, { type: "event", title: "", description: "", color: EVENT_COLORS[0], allDay, repeat: null }, start, end);
+		this._openDialog(null, { type: "event", title: "", description: "", color: this._randomColor(), priority: "", allDay, repeat: null }, start, end);
 	}
 
 	newTask(start, allDay = true) {
 		const dayStart = allDay ? startOfDay(start) : start;
 		const end = allDay ? dayStart : new Date(dayStart.getTime() + 60 * 60 * 1000);
-		this._openDialog(null, { type: "task", title: "", description: "", color: EVENT_COLORS[0], allDay, repeat: null, done: false }, dayStart, end);
+		this._openDialog(null, { type: "task", title: "", description: "", color: this._randomColor(), priority: "", allDay, repeat: null, done: false }, dayStart, end);
 	}
 
 	editEvent(occurrence) {
@@ -389,7 +414,8 @@ class CalendarView {
 	_openDialog(editing, event, start, end) {
 		this.editing = editing;
 		this.dialogType = event.type === "task" ? "task" : "event";
-		this.dialogColor = EVENT_COLORS.includes(event.color) ? event.color : EVENT_COLORS[0];
+		this.dialogColor = EVENT_COLORS.includes(event.color) ? event.color : this._fallbackColor(event.id);
+		this.dialogPriority = normalizePriority(event.priority);
 		this._field("title").value = event.title || "";
 		this._field("done").checked = editing ? !!editing.done : !!event.done;
 		this._field("allday").checked = !!event.allDay;
@@ -449,12 +475,21 @@ class CalendarView {
 		this._field("scope-legend").textContent = `This is a repeating ${noun}. Apply to`;
 		this._field("scope-this").textContent = `This ${noun} only`;
 		this._field("scope-all").textContent = `All ${noun}s in the series`;
+		document.querySelectorAll("#event-priority button").forEach(button => {
+			button.setAttribute("aria-pressed", String(button.dataset.priority === this.dialogPriority));
+		});
 		document.querySelectorAll("#event-colors button").forEach(button => {
 			button.setAttribute("aria-pressed", String(button.dataset.color === this.dialogColor));
 		});
 	}
 
 	_bindDialog() {
+		this._field("priority").replaceChildren(...NOTE_PRIORITIES.map(priority => el("button", {
+			type: "button",
+			dataset: { priority },
+			"aria-pressed": "false",
+			onclick: () => { this.dialogPriority = priority; this._syncDialog(); },
+		}, priority ? el("span", { class: "prio-dot" }) : null, CAL_PRIORITY_LABELS[priority])));
 		this._field("colors").replaceChildren(...EVENT_COLORS.map(color => el("button", {
 			type: "button",
 			class: "swatch",
@@ -538,6 +573,7 @@ class CalendarView {
 			title: this._field("title").value.trim(),
 			description: this._field("description").value.trim(),
 			color: this.dialogColor,
+			priority: normalizePriority(this.dialogPriority),
 			allDay,
 			start,
 			end,
@@ -554,6 +590,7 @@ class CalendarView {
 		const isTask = form.type === "task";
 		const editing = this.editing;
 		const cleanTaskFields = item => {
+			if (!normalizePriority(item.priority)) delete item.priority;
 			if (item.type !== "task") {
 				delete item.done;
 				delete item.completed;
