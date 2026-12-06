@@ -57,6 +57,18 @@
   --note-blue: #dce4ee;
   --note-purple: #e4dfee;
 
+  /* Label dots and note priority accents */
+  --dot-red: #c0392b;
+  --dot-orange: #c86d0a;
+  --dot-yellow: #b08900;
+  --dot-green: #4f7a1f;
+  --dot-teal: #1e8277;
+  --dot-blue: #2f6fb7;
+  --dot-purple: #7b4bb0;
+  --prio-high: var(--dot-red);
+  --prio-medium: var(--dot-orange);
+  --prio-low: var(--dot-blue);
+
   /* Code colouring in notes (highlight.js) */
   --code-bg: rgba(27, 31, 36, 0.06);
   --code-keyword: #cf222e;

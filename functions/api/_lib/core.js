@@ -412,6 +412,72 @@ function noteHeading(note) {
 	return note.title || (note.text || "").trim().split("\n")[0] || ((note.items || [])[0] || {}).text || "(Untitled note)";
 }
 
+const NOTE_PRIORITIES = ["", "low", "medium", "high"];
+const PRIORITY_RANK = { high: 3, medium: 2, low: 1, "": 0 };
+const LABEL_COLOR_PALETTE = ["blue", "green", "purple", "orange", "teal", "yellow", "red"];
+
+function normalizePriority(value) {
+	return value === "high" || value === "medium" || value === "low" ? value : "";
+}
+
+function priorityRank(note) {
+	return PRIORITY_RANK[normalizePriority(note && note.priority)] || 0;
+}
+
+/*
+ * Assign each label a colour from Minuet's soft note palette. "pomodoro" always gets green (to match
+ * the Pomodoro page); every other label hashes to a starting slot and probes for an unused colour so
+ * up to 7 labels never collide. Returns Map(lowercase label -> colour name).
+ */
+function labelColorMap(notes) {
+	const names = new Set();
+	for (const note of notes || []) {
+		for (const raw of note.labels || []) {
+			const key = String(raw).trim().toLowerCase();
+			if (key) names.add(key);
+		}
+	}
+	const colors = new Map();
+	const used = new Set();
+	if (names.has(POMODORO_LABEL)) {
+		colors.set(POMODORO_LABEL, "green");
+		used.add("green");
+		names.delete(POMODORO_LABEL);
+	}
+	const hash = text => {
+		let h = 2166136261;
+		for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
+		return h >>> 0;
+	};
+	for (const key of [...names].sort()) {
+		const start = hash(key) % LABEL_COLOR_PALETTE.length;
+		let chosen = LABEL_COLOR_PALETTE[start];
+		if (used.size < LABEL_COLOR_PALETTE.length) {
+			for (let step = 0; step < LABEL_COLOR_PALETTE.length; step++) {
+				const candidate = LABEL_COLOR_PALETTE[(start + step) % LABEL_COLOR_PALETTE.length];
+				if (!used.has(candidate)) {
+					chosen = candidate;
+					break;
+				}
+			}
+		}
+		colors.set(key, chosen);
+		used.add(chosen);
+	}
+	return colors;
+}
+
+/* Effective card tint for a note: an explicit colour wins; otherwise inherit the first label's colour. */
+function effectiveNoteColor(note, colors) {
+	if (note && note.color && note.color !== "default") return note.color;
+	const first = note && Array.isArray(note.labels) && note.labels[0];
+	if (first && colors) {
+		const mapped = colors.get(String(first).trim().toLowerCase());
+		if (mapped) return mapped;
+	}
+	return "default";
+}
+
 /*
  * Everything the notes put on the calendar, as tasks in the calendar's own shape (see calendar-core.js):
  * whole notes that were added to it (id "note:<note id>") and single checklist entries that were
@@ -485,5 +551,5 @@ function settleTasks(events, notes, changedIds, today) {
 }
 
 export {
-    DAY_MS, toYMD, toHM, toLocalISO, parseLocal, startOfDay, addDays, daysBetween, eventBounds, REPEAT_FREQS, latestScheduledOccurrence, setTaskDone, expandEvents, resolveSchedule, POMODORO_LABEL, TODO_NOTE_ID, DIARY_NOTE_ID, isDefaultNote, newDefaultNote, hasPomodoroLabel, pomodoroNotes, legacyTodoItems, clearTask, setRepeat, setStatus, noteHeading, noteTasks, settleTasks,
+    DAY_MS, toYMD, toHM, toLocalISO, parseLocal, startOfDay, addDays, daysBetween, eventBounds, REPEAT_FREQS, latestScheduledOccurrence, setTaskDone, expandEvents, resolveSchedule, POMODORO_LABEL, TODO_NOTE_ID, DIARY_NOTE_ID, isDefaultNote, newDefaultNote, hasPomodoroLabel, pomodoroNotes, legacyTodoItems, clearTask, setRepeat, setStatus, noteHeading, NOTE_PRIORITIES, PRIORITY_RANK, LABEL_COLOR_PALETTE, normalizePriority, priorityRank, labelColorMap, effectiveNoteColor, noteTasks, settleTasks,
 };

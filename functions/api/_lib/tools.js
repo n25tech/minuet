@@ -1,6 +1,6 @@
 import {
     toYMD, toLocalISO, parseLocal, startOfDay, addDays, eventBounds, setTaskDone, expandEvents,
-    TODO_NOTE_ID, isDefaultNote, clearTask, setRepeat, setStatus, noteHeading, noteTasks,
+    TODO_NOTE_ID, isDefaultNote, clearTask, setRepeat, setStatus, noteHeading, normalizePriority, noteTasks,
 } from './core.js';
 import { ToolError, loadWorkspace, mutate, listHistory, undo } from './workspace.js';
 
@@ -23,6 +23,7 @@ const STATUSES = ['suggested', 'committed'];
 const EVENT_TYPES = ['event', 'task'];
 const EVENT_COLORS = ['green', 'blue', 'red', 'orange', 'purple', 'slate'];
 const NOTE_COLORS = ['default', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple'];
+const PRIORITIES = ['none', 'low', 'medium', 'high'];
 const todayOf = ctx => startOfDay(parseLocal(ctx.now));
 
 /* ---------- Argument checks ---------- */
@@ -128,6 +129,7 @@ const noteView = note => ({
     ...(note.type === 'list' ? { entries: (note.items || []).map(item => entryView(note, item)) } : { text: note.text || '' }),
     labels: note.labels || [],
     color: note.color || 'default',
+    priority: normalizePriority(note.priority) || 'none',
     pinned_to_home: !!note.pinned,
     ...taskFields(note),
     ...(note.calendar && note.due ? { task_id: `note:${note.id}` } : {}),
@@ -331,6 +333,7 @@ export const TOOLS = [
                         ? { entries: (note.items || []).length, open_entries: (note.items || []).filter(item => !item.done).length }
                         : { preview: (note.text || '').slice(0, 200) }),
                     labels: note.labels || [],
+                    priority: normalizePriority(note.priority) || 'none',
                     pinned_to_home: !!note.pinned,
                     ...taskFields(note),
                 })),
@@ -591,7 +594,8 @@ export const TOOLS = [
                 entries: { type: 'array', items: { type: 'string' }, description: 'Makes it a checklist with these entries.' },
                 labels: { type: 'array', items: { type: 'string' } },
                 color: { type: 'string', enum: NOTE_COLORS },
-                pinned_to_home: { type: 'boolean', description: 'Show it on the user\'s Notes home.' },
+                priority: { type: 'string', enum: PRIORITIES, description: 'none (default), low, medium, or high.' },
+                pinned_to_home: { type: 'boolean', description: 'Pin it to the top of the Notes page.' },
                 ...TASK_PROPERTIES,
                 due: whenSchema('Optional. YYYY-MM-DD (all day) or YYYY-MM-DDTHH:MM (local time; takes 30 minutes).'),
             },
@@ -605,6 +609,7 @@ export const TOOLS = [
             if (entries && args.text) throw new ToolError('Pass either “text” or “entries”, not both.');
             if (args.markdown !== undefined && typeof args.markdown !== 'boolean') throw new ToolError('“markdown” must be true or false.');
             if (entries && args.markdown !== undefined) throw new ToolError('“markdown” is for text notes, not checklists.');
+            const priority = choice(args, 'priority', PRIORITIES);
             const now = Date.now();
             const note = {
                 id: crypto.randomUUID(),
@@ -613,6 +618,7 @@ export const TOOLS = [
                 text: entries ? '' : (text(args, 'text', { max: 200000 }) || ''),
                 items: (entries || []).map(entry => ({ id: crypto.randomUUID(), text: entry.trim(), done: false })),
                 color: choice(args, 'color', NOTE_COLORS) || 'default',
+                ...(priority && priority !== 'none' ? { priority } : {}),
                 labels: labels(args) || [],
                 pinned: args.pinned_to_home === true,
                 createdAt: now,
@@ -629,7 +635,7 @@ export const TOOLS = [
     {
         name: 'update_note',
         scope: 'suggest',
-        description: 'Change a note\'s title, text, labels, colour, pin, or its place on the calendar. Only the fields you pass change. Use the to-do tools for checklist entries.',
+        description: 'Change a note\'s title, text, labels, colour, priority, pin, or its place on the calendar. Only the fields you pass change. Use the to-do tools for checklist entries.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -638,6 +644,7 @@ export const TOOLS = [
                 text: { type: 'string', description: 'Replaces the whole body of a text note.' },
                 labels: { type: 'array', items: { type: 'string' } },
                 color: { type: 'string', enum: NOTE_COLORS },
+                priority: { type: 'string', enum: PRIORITIES },
                 pinned_to_home: { type: 'boolean' },
                 ...TASK_PROPERTIES,
             },
@@ -649,6 +656,7 @@ export const TOOLS = [
             const title = text(args, 'title');
             const body = text(args, 'text', { max: 200000 });
             const color = choice(args, 'color', NOTE_COLORS);
+            const priority = choice(args, 'priority', PRIORITIES);
             const newLabels = labels(args);
             if (args.pinned_to_home !== undefined && typeof args.pinned_to_home !== 'boolean') throw new ToolError('“pinned_to_home” must be true or false.');
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
@@ -660,6 +668,10 @@ export const TOOLS = [
                     next.text = body;
                 }
                 if (color) next.color = color;
+                if (priority !== undefined) {
+                    if (priority === 'none') delete next.priority;
+                    else next.priority = priority;
+                }
                 if (newLabels) next.labels = newLabels;
                 if (args.pinned_to_home !== undefined) next.pinned = args.pinned_to_home;
                 applyTaskArgs(ctx, next, args);

@@ -333,3 +333,19 @@ test('Calendar tasks: one-off and repeating tasks track completion, roll over wh
     await assert.rejects(call(token, 'update_event', { id: ev.id, done: true }), /only for calendar tasks/);
     assert.strictEqual((await stored(calendarApi)).events.filter(e => e.type === 'task').length, 3);
 });
+
+test('Notes support priority via create_note, update_note, list_notes, and get_note', async () => {
+    const { newToken, call } = await setup();
+    const token = (await newToken(['read', 'suggest'])).token;
+    const created = await call(token, 'create_note', { title: 'Release', text: 'Ship v2', labels: ['work'], priority: 'high' });
+    assert.strictEqual(created.note.priority, 'high');
+    assert.strictEqual((await call(token, 'list_notes', { label: 'work' })).notes[0].priority, 'high');
+
+    const lowered = await call(token, 'update_note', { id: created.id, priority: 'medium' });
+    assert.strictEqual(lowered.note.priority, 'medium');
+
+    const cleared = await call(token, 'update_note', { id: created.id, priority: 'none' });
+    assert.strictEqual(cleared.note.priority, 'none');
+    assert.strictEqual((await call(token, 'get_note', { id: created.id })).priority, 'none');
+    await assert.rejects(call(token, 'update_note', { id: created.id, priority: 'urgent' }), /must be one of/);
+});

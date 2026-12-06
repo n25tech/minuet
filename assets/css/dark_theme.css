@@ -45,6 +45,18 @@
   --note-blue: #29303d;
   --note-purple: #312c3a;
 
+  /* Label dots and note priority accents */
+  --dot-red: #f27c74;
+  --dot-orange: #f0a854;
+  --dot-yellow: #e5c454;
+  --dot-green: #9cc05a;
+  --dot-teal: #5ec4b6;
+  --dot-blue: #7bb0f0;
+  --dot-purple: #b898f0;
+  --prio-high: var(--dot-red);
+  --prio-medium: var(--dot-orange);
+  --prio-low: var(--dot-blue);
+
   --code-bg: rgba(255, 255, 255, 0.07);
   --code-keyword: #ff7b72;
   --code-string: #a5d6ff;
