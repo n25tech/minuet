@@ -88,6 +88,8 @@ export function authorizationServerMetadata(origin) {
         token_endpoint_auth_methods_supported: AUTH_METHODS,
         code_challenge_methods_supported: ['S256'],
         scopes_supported: ['read', 'suggest', 'manage'],
+        op_policy_uri: `${origin}/privacy`,
+        op_tos_uri: `${origin}/terms`,
     };
 }
 

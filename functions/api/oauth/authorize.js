@@ -87,6 +87,8 @@ function htmlPage(title, body, { status = 200, headers = {}, headExtra = '' } = 
     }
     button.primary { border-color: var(--accent); background: var(--accent); color: var(--accent-text); font-weight: 600; }
     .error { color: #c0392b; font-size: 0.9rem; margin-top: 0.75rem; }
+    .legal { margin-top: 1.1rem; font-size: 0.8rem; color: var(--muted); text-align: center; }
+    .legal a { color: inherit; }
     #signin-btn { margin-top: 0.5rem; }
   </style>
   ${headExtra}
@@ -200,7 +202,8 @@ export async function onRequestGet(context) {
           <button type="submit" name="decision" value="deny">Cancel</button>
           <button type="submit" name="decision" value="allow" class="primary">Allow access</button>
         </div>
-      </form>`;
+      </form>
+      <p class="legal"><a href="/privacy" target="_blank" rel="noopener">Privacy Policy</a> · <a href="/terms" target="_blank" rel="noopener">Terms of Service</a></p>`;
     return htmlPage(`Connect ${client.clientName}`, body, {
         headers: { 'Set-Cookie': csrfCookieHeader(csrf, 600) },
     });

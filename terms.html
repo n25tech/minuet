@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg">
+  <title>Terms of Service · Minuet</title>
+  <style>
+    :root {
+      --bg: #f3f3f1; --card: #ffffff; --text: #1f2328; --muted: #565d66;
+      --border: #d9d9d5; --accent: #4f7a1f;
+      --shadow-dark: #d6d6d2; --shadow-light: #ffffff;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #1c1c1c; --card: #232323; --text: #ececec; --muted: #a6a6a6;
+        --border: #363636; --accent: #9cc05a;
+        --shadow-dark: #0d0d0d; --shadow-light: #2a2a2a;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 2rem 1.25rem;
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg); color: var(--text); line-height: 1.6;
+    }
+    main {
+      max-width: 44rem; margin: 0 auto; padding: 2rem; border-radius: 20px;
+      background: var(--card);
+      box-shadow: 8px 8px 18px var(--shadow-dark), -8px -8px 18px var(--shadow-light);
+    }
+    h1 { margin: 0 0 0.25rem; font-size: 1.6rem; }
+    h2 { margin: 1.6rem 0 0.45rem; font-size: 1.1rem; }
+    p, li { color: var(--text); }
+    .meta { margin: 0 0 1.4rem; font-size: 0.9rem; color: var(--muted); }
+    ul { padding-left: 1.3rem; }
+    a { color: var(--accent); }
+    .back { display: inline-block; margin-bottom: 1rem; font-size: 0.9rem; text-decoration: none; }
+    .back:hover { text-decoration: underline; }
+  </style>
+</head>
+
+<body>
+  <main>
+    <a class="back" href="/">← Back to Minuet</a>
+    <h1>Terms of Service</h1>
+    <p class="meta">Last updated: December 6, 2026</p>
+
+    <p>By using Minuet (<a href="https://minuet.n25tech.com">minuet.n25tech.com</a>), operated by <a href="https://n25tech.com" target="_blank" rel="noopener">n25tech</a>, you agree to these terms.</p>
+
+    <h2>1. Using Minuet</h2>
+    <p>Minuet is provided for personal productivity — managing your own Pomodoro sessions, notes, to-dos, and calendar. You retain full ownership of all content you create in Minuet.</p>
+
+    <h2>2. Accounts, Access Tokens &amp; AI Assistants</h2>
+    <ul>
+      <li>You are responsible for keeping your Google account and any personal access tokens you create secure.</li>
+      <li>When you authorize an AI assistant through Minuet's Model Context Protocol (MCP) server, you choose its access level and can revoke it at any time in Settings.</li>
+      <li>Do not abuse, scrape, overload, or attempt to access accounts or data that do not belong to you.</li>
+    </ul>
+
+    <h2>3. Availability &amp; Warranty</h2>
+    <p>Minuet is provided "as is" without warranties of any kind. While we work to keep syncing and storage reliable, we cannot guarantee uninterrupted availability and are not liable for data loss or scheduling issues arising from use of the app or connected AI assistants.</p>
+
+    <h2>4. Privacy &amp; Contact</h2>
+    <p>See our <a href="/privacy">Privacy Policy</a> for details on how we handle data. For support or questions, reach out via <a href="https://n25tech.com" target="_blank" rel="noopener">n25tech.com</a>.</p>
+  </main>
+</body>
+
+</html>
