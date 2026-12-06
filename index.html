@@ -32,7 +32,7 @@
   <script src="js/todolist.js?v=9" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=6" defer></script>
-  <script src="js/settings.js?v=2" defer></script>
+  <script src="js/settings.js?v=3" defer></script>
   <link rel="stylesheet" href="assets/css/styles.css?v=9">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=8">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=7">
@@ -201,7 +201,8 @@
 
             <div class="panel settings-card">
               <h3>AI access</h3>
-              <p>An access token lets an AI assistant (through the Model Context Protocol) read and change your notes, to-dos and calendar, within the level you choose. You can revoke a token at any time.</p>
+              <p>Connect an AI assistant (Claude, ChatGPT, Gemini CLI, or any MCP client) to your notes, to-dos and calendar. Paste the server address below into your assistant and approve access when prompted, or create a manual token for scripts and CLI tools. Connected assistants appear below so you can revoke access at any time.</p>
+              <div id="settings-mcp-url"></div>
               <div id="settings-new-token" class="settings-new-token" hidden></div>
               <div id="settings-tokens" class="settings-list"></div>
               <form id="settings-token-form">

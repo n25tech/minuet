@@ -12,7 +12,7 @@ import { TOOLS, describeOutcome } from './_lib/tools.js';
  * "Authorization: Bearer mnt_..." or, for clients that only take a URL, as "?token=mnt_...".
  * The token's scopes decide which tools are offered and allowed.
  */
-const PROTOCOL_VERSIONS = ['2025-06-18', '2025-03-26', '2024-11-05'];
+const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const SERVER_INFO = { name: 'minuet', title: 'Minuet', version: '1.0.0' };
 const INSTRUCTIONS = 'Minuet is the user\'s notes, to-do list and calendar. Call get_context first: it gives the current local time, '
     + 'the time zone, what this token may do and the scheduling rules. All times are the user\'s local wall-clock time '
@@ -21,10 +21,14 @@ const INSTRUCTIONS = 'Minuet is the user\'s notes, to-do list and calendar. Call
 const rpcError = (id, code, message) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
 const rpcResult = (id, result) => ({ jsonrpc: '2.0', id, result });
 
-const unauthorized = () => Response.json(rpcError(null, -32001, 'A valid Minuet access token is required. Create one in Minuet under Settings.'), {
-    status: 401,
-    headers: { 'WWW-Authenticate': 'Bearer realm="minuet"' },
-});
+const unauthorized = request => {
+    const origin = request ? new URL(request.url).origin : '';
+    const metadata = origin ? `, resource_metadata="${origin}/.well-known/oauth-protected-resource"` : '';
+    return Response.json(rpcError(null, -32001, 'A valid Minuet access token is required. Connect via OAuth or create a token in Minuet under Settings.'), {
+        status: 401,
+        headers: { 'WWW-Authenticate': `Bearer realm="minuet"${metadata}` },
+    });
+};
 
 async function callTool(ctx, params) {
     const tool = TOOLS.find(candidate => candidate.name === (params && params.name));
@@ -85,7 +89,7 @@ async function handle(ctx, message) {
 
 export async function onRequestPost(context) {
     const auth = await authenticateToken(context);
-    if (!auth) return unauthorized();
+    if (!auth) return unauthorized(context.request);
     let body;
     try {
         body = JSON.parse(await context.request.text());
@@ -109,6 +113,10 @@ export async function onRequestPost(context) {
 }
 
 // No server-initiated stream and no sessions to end.
+// Unauthenticated GET still returns 401 with resource_metadata so GET-first OAuth discovery works.
 const notAllowed = () => new Response(null, { status: 405, headers: { Allow: 'POST' } });
-export const onRequestGet = notAllowed;
+export async function onRequestGet(context) {
+    if (context && context.request && !(await authenticateToken(context))) return unauthorized(context.request);
+    return notAllowed();
+}
 export const onRequestDelete = notAllowed;

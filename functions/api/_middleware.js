@@ -1,7 +1,11 @@
+import { OAUTH_CORS_HEADERS } from './_lib/oauth.js';
+
 export const onRequest = [corsMiddleware];
 
 const PRODUCTION_ORIGIN = "https://minuet.n25tech.com";
 const LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]"]);
+// Token/OAuth protocol endpoints never authenticate with cookies, so they allow cross-origin MCP clients.
+const OPEN_API_PATHS = new Set(["/api/mcp", "/api/oauth/register", "/api/oauth/token"]);
 
 // Origins allowed to make credentialed requests to this deployment: production, the
 // deployment's own origin (e.g. a Pages preview), and localhost - but localhost only when
@@ -22,6 +26,18 @@ const SAFE_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 async function corsMiddleware(context) {
   const { request, next } = context;
+  const pathname = new URL(request.url).pathname;
+
+  if (OPEN_API_PATHS.has(pathname)) {
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: OAUTH_CORS_HEADERS });
+    }
+    const response = await next();
+    const newResponse = new Response(response.body, response);
+    for (const [key, value] of Object.entries(OAUTH_CORS_HEADERS)) newResponse.headers.set(key, value);
+    return newResponse;
+  }
+
   const origin = request.headers.get("Origin");
   const trusted = isTrustedOrigin(origin, request);
 
