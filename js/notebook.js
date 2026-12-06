@@ -163,6 +163,11 @@ class Notebook {
 			this.render();
 			this._renderPreview();
 		});
+		document.addEventListener("minuet:sync", () => {
+			if (!this.draft || this.store.doc.status !== "synced") return;
+			const edited = this._part("edited");
+			if (edited && edited.textContent === "Saved offline · will sync") edited.textContent = "Saved";
+		});
 		this.store.init();
 		this.render();
 		this._loadCodeEditor();
@@ -207,8 +212,8 @@ class Notebook {
 	async _ensureDefaultNotes() {
 		const run = this.ensureRun = (this.ensureRun || 0) + 1;
 		const missing = () => [TODO_NOTE_ID, DIARY_NOTE_ID].filter(id => !this.store.get(id));
-		// Signed in but the notebook couldn't be loaded: don't create defaults over notes we can't see.
-		if (!missing().length || this.store.doc.remote !== this.store.doc.signedIn) return;
+		// Signed in but the notebook hasn't synced with the server yet: don't create defaults over notes we can't see.
+		if (!missing().length || (this.store.doc.signedIn && this.store.doc.online !== true)) return;
 		let legacy;
 		try {
 			legacy = await loadLegacyPomodoroData();
@@ -420,6 +425,9 @@ class Notebook {
 		this.dialog.classList.toggle("split", split);
 		this._part("preview").hidden = !(previewing || split);
 		this._renderPreview();
+		// The text area grows to fill the editor, so a checklist hides it; left empty but shown, it
+		// would push the entries down to the bottom of the screen.
+		this._part("body").hidden = isList;
 		this._part("items").hidden = !isList;
 		if (isList) this._renderItems();
 
@@ -474,7 +482,25 @@ class Notebook {
 
 	_focusItem(id) {
 		const input = this._part("items").querySelector(`[data-item-id="${id}"] input[type="text"]`);
-		if (input) input.focus();
+		if (!input) return;
+		input.focus({ preventScroll: true });
+		this._reveal(input.closest(".note-item"));
+	}
+
+	/* Scroll the note so that an entry sits clear of the sticky bottom bar and, on phones, of the
+	   on-screen keyboard. A plain focus() only scrolls it to the form's edge, behind the bar. */
+	_reveal(row) {
+		const form = this._part("form");
+		const bar = form.querySelector(".note-bar");
+		const view = window.visualViewport;
+		const box = row.getBoundingClientRect();
+		const top = form.getBoundingClientRect().top;
+		const bottom = Math.min(
+			bar ? bar.getBoundingClientRect().top : form.getBoundingClientRect().bottom,
+			view ? view.offsetTop + view.height : window.innerHeight);
+		const gap = 8;
+		if (box.bottom + gap > bottom) form.scrollTop += box.bottom + gap - bottom;
+		else if (box.top - gap < top) form.scrollTop -= top - (box.top - gap);
 	}
 
 	/* Unticked entries first, then "+ List item", then the ticked ones - as in Keep. */
@@ -823,11 +849,21 @@ class Notebook {
 		if (isBlankNote(note) && !isDefaultNote(note)) return;   // nothing worth keeping yet
 		const json = JSON.stringify(note);
 		if (json === this.lastSaved) return;
-		this.store.upsert(note);   // a copy: the store keeps what it's given
+		const saving = this.store.upsert(note);   // a copy: the store keeps what it's given
 		this.lastSaved = json;
 		this.draftIsNew = false;   // it exists now, so emptying it and closing deletes it
 		this._part("delete").hidden = isDefaultNote(draft);
-		this._part("edited").textContent = "Saved";
+		const edited = this._part("edited");
+		if (!this.store.doc.remote) {
+			edited.textContent = "Saved";
+			return;
+		}
+		edited.textContent = "Saving…";
+		const savedId = draft.id;
+		saving.then(ok => {
+			if (!this.draft || this.draft.id !== savedId) return;
+			edited.textContent = ok ? "Saved" : "Saved offline · will sync";
+		});
 	}
 
 	_saveDraft() {

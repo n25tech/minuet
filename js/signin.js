@@ -65,6 +65,11 @@ async function refreshSession() {
     return window.minuetAuth.user;
 }
 
+// Start with the last remembered account so cached notes can render immediately,
+// while checkSession() confirms the session in the background.
+window.minuetAuth.user = knownUser();
+renderAuthUI();
+
 // Resolves once the initial session check has finished; data modules wait on this.
 window.minuetAuth.ready = refreshSession();
 
@@ -103,9 +108,9 @@ async function handleCredentialResponse(response) {
     }
 }
 
-// Every key holding this user's edits that the server hasn't confirmed yet (see sync.js).
-function unsyncedKeys(user) {
-    const suffix = `:unsynced:${user.userId}`;
+// Every key holding this user's data on this device (see sync.js).
+function userKeys(user, kind) {
+    const suffix = `:${kind}:${user.userId}`;
     const keys = [];
     for (let i = 0; i < localStorage.length; i++) {
         const key = localStorage.key(i);
@@ -114,12 +119,21 @@ function unsyncedKeys(user) {
     return keys;
 }
 
+function unsyncedKeys(user) {
+    return userKeys(user, "unsynced");
+}
+
+function cachedKeys(user) {
+    return userKeys(user, "cache");
+}
+
 async function signOut() {
     await Promise.all(window.minuetAuth.docs.map(doc => doc.settle()));
     const user = window.minuetAuth.user;
     const unsynced = user ? unsyncedKeys(user) : [];
     if (unsynced.length && !confirm("Some edits haven't synced to your account and will be lost on this device. Sign out anyway?")) return;
     unsynced.forEach(key => localStorage.removeItem(key));
+    if (user) cachedKeys(user).forEach(key => localStorage.removeItem(key));
     try {
         await fetch(`${originDomain}/api/auth/session`, { method: "DELETE", credentials: "include" });
     } catch (error) {
@@ -129,6 +143,71 @@ async function signOut() {
     closeSigninMenu();
     setCurrentUser(null);
 }
+
+function overallSyncStatus() {
+    if (!window.minuetAuth.user) return "local";
+    const statuses = window.minuetAuth.docs.map(doc => doc.status);
+    if (statuses.includes("syncing")) return "syncing";
+    if (statuses.includes("pending")) return "pending";
+    if (statuses.includes("offline")) return "offline";
+    return "synced";
+}
+
+function syncNow() {
+    recheckSession();
+    return Promise.all(window.minuetAuth.docs.map(doc => doc.refresh()));
+}
+
+const SYNC_STATUS_COPY = {
+    synced: {
+        short: "Synced",
+        panel: "To-dos, notes and calendar are synced across your devices.",
+    },
+    syncing: {
+        short: "Syncing…",
+        panel: "Syncing changes…",
+    },
+    pending: {
+        short: "Offline — waiting to sync",
+        panel: "Offline — changes are saved on this device and will sync when you're back online.",
+        banner: "Offline — changes are saved on this device and will sync automatically.",
+    },
+    offline: {
+        short: "Offline",
+        panel: "Offline — showing notes saved on this device.",
+        banner: "Offline — showing notes saved on this device.",
+    },
+};
+
+function renderSyncStatus() {
+    const user = window.minuetAuth.user;
+    const status = overallSyncStatus();
+    const copy = SYNC_STATUS_COPY[status] || SYNC_STATUS_COPY.synced;
+    const toggle = document.getElementById("signin-toggle");
+    if (toggle && user) {
+        const dot = toggle.querySelector(".signin-status-dot");
+        if (dot) dot.dataset.sync = status;
+        const label = user.email || user.name || "Signed in";
+        toggle.title = `Signed in as ${label} · ${copy.short}`;
+        toggle.setAttribute("aria-label", `Signed in as ${label}, ${copy.short}. Account menu`);
+    }
+    const panelStatus = document.getElementById("account-sync-status");
+    if (panelStatus) panelStatus.textContent = copy.panel;
+    const retryBtn = document.getElementById("sync-now-button");
+    if (retryBtn) retryBtn.hidden = !user || (status !== "pending" && status !== "offline");
+    const banner = document.getElementById("sync-banner");
+    const bannerText = document.getElementById("sync-banner-text");
+    if (banner && bannerText) {
+        const showBanner = !!user && (status === "pending" || status === "offline");
+        banner.hidden = !showBanner;
+        if (showBanner) {
+            banner.dataset.sync = status;
+            bannerText.textContent = copy.banner;
+        }
+    }
+}
+
+document.addEventListener("minuet:sync", renderSyncStatus);
 
 function renderAuthUI() {
     const user = window.minuetAuth.user;
@@ -160,6 +239,7 @@ function renderAuthUI() {
         toggle.removeAttribute("title");
         toggle.removeAttribute("aria-label");
     }
+    renderSyncStatus();
 }
 
 function initGoogleAuth() {

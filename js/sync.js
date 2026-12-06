@@ -7,12 +7,17 @@
  * current value, which is merged with the local edits (3-way, using the last value
  * both sides agreed on) and saved again.
  *
- * Every signed-in save is also kept in localStorage ("<localKey>:unsynced:<userId>") until the
- * server confirms it; if it never does, it is merged back in and uploaded the next
- * time this device reaches the server.
+ * Offline-first (like Google Keep):
+ * - Every confirmed server state is mirrored in localStorage ("<localKey>:cache:<userId>")
+ *   so the app opens immediately with your notes even offline or on a slow connection.
+ * - Every signed-in edit is written to localStorage ("<localKey>:unsynced:<userId>") before
+ *   uploading, and stays there until the server confirms it.
+ * - While offline (whether the network dropped mid-session or the app opened offline),
+ *   edits stay queued for that account and are 3-way merged and uploaded automatically as
+ *   soon as the server can be reached again.
  */
 class SyncedDoc {
-	constructor({ endpoint, field, localKey, empty, merge, isEmpty, onRemoteChange, isBusy, normalize, current, flushPending }) {
+	constructor({ endpoint, field, localKey, empty, merge, isEmpty, onRemoteChange, onOnline, isBusy, normalize, current, flushPending }) {
 		this.endpointUrl = `${window.APP_CONFIG.BACKEND_API_URL}${endpoint}`;
 		this.field = field;
 		this.localKey = localKey;
@@ -20,6 +25,7 @@ class SyncedDoc {
 		this.merge = merge;
 		this.isEmpty = isEmpty;
 		this.onRemoteChange = onRemoteChange;
+		this.onOnline = onOnline;
 		this.normalize = normalize || (value => value);
 		this.isBusy = isBusy || (() => false);   // e.g. unsaved typing
 		this.current = current || (() => this.value);   // newest local value, including unsaved edits
@@ -27,7 +33,8 @@ class SyncedDoc {
 		this.value = empty();
 		this.base = empty();   // last value known to match the server
 		this.version = 0;
-		this.remote = false;   // true while signed in and talking to the backend
+		this.remote = false;   // true while signed in (even offline, using this account's cache/unsynced)
+		this.online = null;    // null until first server response, true when reachable, false when offline/failed
 		this.userId = null;   // account the remote value belongs to
 		this.saving = Promise.resolve();
 		this.pending = 0;
@@ -35,6 +42,29 @@ class SyncedDoc {
 
 	get signedIn() {
 		return !!(window.minuetAuth && window.minuetAuth.user);
+	}
+
+	/*
+	 * Current sync state for UI indicators:
+	 *   "local"   - signed out (stored only on this device)
+	 *   "syncing" - an upload is currently in flight
+	 *   "pending" - signed in with local edits waiting to sync
+	 *   "offline" - signed in, showing cached data, no unsynced edits
+	 *   "synced"  - signed in and up to date with the server
+	 */
+	get status() {
+		if (!this.signedIn) return "local";
+		if (this.pending > 0) return "syncing";
+		if (this.userId && this._hasUnsynced()) return "pending";
+		if (this.online === false) return "offline";
+		if (this.online === null) return "syncing";
+		return "synced";
+	}
+
+	_notifyStatus() {
+		if (typeof CustomEvent === "function" && typeof document !== "undefined" && typeof document.dispatchEvent === "function") {
+			document.dispatchEvent(new CustomEvent("minuet:sync", { detail: { localKey: this.localKey, status: this.status } }));
+		}
 	}
 
 	_loadLocal() {
@@ -55,11 +85,47 @@ class SyncedDoc {
 		}
 	}
 
+	get cacheKey() {
+		return `${this.localKey}:cache:${this.userId}`;
+	}
+
+	_loadCache() {
+		if (!this.userId) return null;
+		try {
+			const raw = JSON.parse(localStorage.getItem(this.cacheKey));
+			if (raw && typeof raw === "object" && "value" in raw) {
+				return { value: this.normalize(raw.value), version: Number(raw.version) || 0 };
+			}
+		} catch (error) {
+			console.error(error);
+		}
+		return null;
+	}
+
+	_saveCache(value, version) {
+		if (!this.userId) return;
+		try {
+			localStorage.setItem(this.cacheKey, JSON.stringify({ value, version }));
+		} catch (error) {
+			console.error(error);
+		}
+	}
+
 	get unsyncedKey() {
 		return `${this.localKey}:unsynced:${this.userId}`;
 	}
 
+	_hasUnsynced() {
+		if (!this.userId) return false;
+		try {
+			return localStorage.getItem(this.unsyncedKey) !== null;
+		} catch {
+			return false;
+		}
+	}
+
 	_loadUnsynced() {
+		if (!this.userId) return null;
 		try {
 			return JSON.parse(localStorage.getItem(this.unsyncedKey));
 		} catch (error) {
@@ -69,6 +135,7 @@ class SyncedDoc {
 	}
 
 	_saveUnsynced() {
+		if (!this.userId) return;
 		try {
 			localStorage.setItem(this.unsyncedKey, JSON.stringify({ value: this.value, base: this.base }));
 		} catch (error) {
@@ -76,10 +143,35 @@ class SyncedDoc {
 		}
 	}
 
+	/* Populate value/base/version from this account's local cache and any unsynced edits. */
+	_loadCachedState() {
+		const cached = this._loadCache();
+		const unsynced = this._loadUnsynced();
+		this.version = cached ? cached.version : 0;
+		if (unsynced) {
+			this.base = this.normalize(unsynced.base);
+			this.value = this.normalize(unsynced.value);
+		} else if (cached) {
+			this.base = structuredClone(cached.value);
+			this.value = structuredClone(cached.value);
+		} else {
+			this.base = this.empty();
+			this.value = this.empty();
+		}
+	}
+
 	/* Merge an earlier failed save into the server value just fetched, and start uploading it. */
 	_applyUnsynced() {
 		const unsynced = this._loadUnsynced();
-		if (unsynced) this.save(this.merge(unsynced.base, unsynced.value, this.value));
+		if (unsynced) this.save(this.merge(this.normalize(unsynced.base), this.normalize(unsynced.value), this.value));
+	}
+
+	/* First sign-in on this device with nothing on the server yet: carry over signed-out data. */
+	_carryOverLocal() {
+		const local = this._loadLocal();
+		if (this.version === 0 && this.isEmpty(this.value) && !this.isEmpty(local)) {
+			this.save(local).then(saved => { if (saved) localStorage.removeItem(this.localKey); });
+		}
 	}
 
 	/* The session ended on the server: show the user as signed out. */
@@ -106,7 +198,30 @@ class SyncedDoc {
 		});
 	}
 
-	/* Load from the server when signed in, otherwise from localStorage. */
+	/*
+	 * Synchronously load whatever is already on this device so the UI appears immediately
+	 * without waiting for the network (cached + unsynced when signed in, localKey when signed out).
+	 */
+	hydrate() {
+		if (!this.signedIn) {
+			this.remote = false;
+			this.online = null;
+			this.userId = null;
+			this.value = this._loadLocal();
+			this.base = structuredClone(this.value);
+			this.version = 0;
+			this._notifyStatus();
+			return structuredClone(this.value);
+		}
+		this.remote = true;
+		this.online = (typeof navigator !== "undefined" && navigator.onLine === false) ? false : null;
+		this.userId = window.minuetAuth.user.userId;
+		this._loadCachedState();
+		this._notifyStatus();
+		return structuredClone(this.value);
+	}
+
+	/* Load from the server when signed in (falling back to cached + unsynced offline), otherwise from localStorage. */
 	async load() {
 		await this._load();
 		return structuredClone(this.value);
@@ -115,33 +230,57 @@ class SyncedDoc {
 	async _load() {
 		if (!this.signedIn) {
 			this.remote = false;
+			this.online = null;
+			this.userId = null;
 			this.value = this._loadLocal();
+			this.base = structuredClone(this.value);
+			this.version = 0;
+			this._notifyStatus();
 			return;
+		}
+		const targetUserId = window.minuetAuth.user.userId;
+		const switchingAccount = this.userId !== targetUserId;
+		this.remote = true;
+		this.userId = targetUserId;
+		if (switchingAccount) {
+			this.online = null;
+			this._loadCachedState();
 		}
 		try {
 			const data = await this._fetchRemote();
 			if (!data) {
 				this.remote = false;
+				this.online = null;
+				this.userId = null;
 				this.value = this._loadLocal();
+				this.base = structuredClone(this.value);
+				this.version = 0;
+				this._notifyStatus();
 				return;
 			}
-			this.remote = true;
-			this.userId = window.minuetAuth.user.userId;
-			this.version = data.version || 0;
-			this.value = data[this.field] ?? this.empty();
-			this.base = structuredClone(this.value);
-			this._applyUnsynced();
-
-			// First sign-in on this device with nothing on the server yet:
-			// carry over whatever was written while signed out.
-			const local = this._loadLocal();
-			if (this.version === 0 && this.isEmpty(this.value) && !this.isEmpty(local)) {
-				this.save(local).then(saved => { if (saved) localStorage.removeItem(this.localKey); });
+			// Signed out or switched accounts while the fetch was in flight.
+			if (!this.signedIn || window.minuetAuth.user.userId !== targetUserId) return;
+			this.online = true;
+			// If the user already started saving from the hydrated cache while this GET was in flight,
+			// let that save reconcile via version/409 rather than overwriting its in-flight state.
+			if (this.pending > 0) {
+				this._notifyStatus();
+				return;
 			}
+			this.version = data.version || 0;
+			this.value = this.normalize(data[this.field] ?? this.empty());
+			this.base = structuredClone(this.value);
+			this._saveCache(this.base, this.version);
+			this._applyUnsynced();
+			this._carryOverLocal();
+			this._notifyStatus();
 		} catch (error) {
 			console.error(error);
-			this.remote = false;
-			this.value = this._loadLocal();
+			if (!this.signedIn || window.minuetAuth.user.userId !== targetUserId) return;
+			this.remote = true;
+			this.online = false;
+			if (this.pending === 0 && !this.isBusy()) this._loadCachedState();
+			this._notifyStatus();
 		}
 	}
 
@@ -157,24 +296,37 @@ class SyncedDoc {
 		}
 		this._saveUnsynced();
 		this.pending++;
+		this._notifyStatus();
 		this.saving = this.saving
 			.then(() => this._saveRemote())
 			.then(
 				() => {
+					const wasOffline = this.online !== true;
+					this.online = true;
+					this._saveCache(this.base, this.version);
 					if (this.pending === 1) {
 						localStorage.removeItem(this.unsyncedKey);
 					} else {
 						if (this._loadUnsynced()) this._saveUnsynced();
 					}
+					if (wasOffline && this.onOnline) this.onOnline();
 					return true;
 				},
 				(error) => {
 					console.error(error);
-					if (error.status === 401) this._sessionEnded();
+					if (error.status === 401) {
+						this.online = false;
+						this._sessionEnded();
+					} else if (!error.status || error.status >= 500) {
+						this.online = false;
+					}
 					return false;
 				},
 			)
-			.finally(() => { this.pending--; });
+			.finally(() => {
+				this.pending--;
+				this._notifyStatus();
+			});
 		return this.saving;
 	}
 
@@ -192,10 +344,11 @@ class SyncedDoc {
 			}
 			// Another device saved first: merge their changes with ours and retry.
 			const server = await response.json();
-			const theirs = server[this.field] ?? this.empty();
+			const theirs = this.normalize(server[this.field] ?? this.empty());
 			this.value = this.merge(this.base, this.current(), theirs);
 			this.base = structuredClone(theirs);
 			this.version = server.version;
+			this._saveCache(this.base, this.version);
 			if (this.onRemoteChange) this.onRemoteChange(structuredClone(this.value));
 		}
 		throw new Error("Save failed: too many conflicting updates");
@@ -207,37 +360,61 @@ class SyncedDoc {
 		return this.saving;
 	}
 
-	/* Pull changes made on other devices (called when the tab regains focus). */
+	/* Pull changes made on other devices and flush any offline edits (called on focus, online, and periodically). */
 	async refresh() {
 		if (!this.remote || this.pending > 0 || this.isBusy()) return;
+		const targetUserId = this.userId;
 		try {
 			const data = await this._fetchRemote();
-			if (!data || this.pending > 0 || this.isBusy()) return;
-			if (data.version === this.version && !this._loadUnsynced()) return;
-			this.version = data.version;
-			this.value = data[this.field] ?? this.empty();
-			this.base = structuredClone(this.value);
-			this._applyUnsynced();
-			if (this.onRemoteChange) this.onRemoteChange(structuredClone(this.value));
+			if (!data || this.pending > 0 || this.isBusy() || this.userId !== targetUserId) return;
+			const wasOffline = this.online !== true;
+			this.online = true;
+			const hasUnsynced = this._hasUnsynced();
+			const serverValue = this.normalize(data[this.field] ?? this.empty());
+			const serverVersion = data.version || 0;
+			if (serverVersion !== this.version || hasUnsynced || wasOffline) {
+				this.version = serverVersion;
+				this.value = serverValue;
+				this.base = structuredClone(this.value);
+				this._saveCache(this.base, this.version);
+				this._applyUnsynced();
+				if (wasOffline) this._carryOverLocal();
+				if (this.onRemoteChange) this.onRemoteChange(structuredClone(this.value));
+				if (wasOffline && this.onOnline) this.onOnline();
+			}
+			this._notifyStatus();
 		} catch (error) {
 			console.error(error);
+			if (this.online !== false) {
+				this.online = false;
+				this._notifyStatus();
+			}
 		}
 	}
 }
 
 /*
  * Keeps a document in step with sign-in state and other devices:
- * loads once the session is known, reloads on sign-in/out, and refreshes
- * whenever the tab becomes visible again and every half minute while it is
- * (changes also arrive from the server itself, when an assistant makes them).
+ * hydrates immediately from local storage, syncs with the server once the session is known,
+ * reloads on sign-in/out, and refreshes when connectivity returns, when the tab becomes
+ * visible again, and every half minute while it is (changes also arrive from the server
+ * itself, when an assistant makes them).
  */
 const REFRESH_INTERVAL_MS = 30 * 1000;
 
 function bindSyncedDoc(doc, onLoaded) {
 	window.minuetAuth.docs.push(doc);
+	onLoaded(doc.hydrate());
 	const reload = async () => onLoaded(await doc.load());
 	(window.minuetAuth.ready || Promise.resolve()).then(reload);
 	document.addEventListener("minuet:auth", reload);
+	window.addEventListener("online", () => doc.refresh());
+	window.addEventListener("offline", () => {
+		if (doc.remote && doc.online !== false) {
+			doc.online = false;
+			doc._notifyStatus();
+		}
+	});
 	document.addEventListener("visibilitychange", () => {
 		if (document.visibilityState === "visible") doc.refresh();
 	});
@@ -321,6 +498,7 @@ class SyncedList {
 			merge: mergeById,
 			normalize: value => Array.isArray(value) ? value : [],
 			onRemoteChange: list => this._set(list),
+			onOnline: () => { if (this.onLoad) this.onLoad(); },
 			isBusy,
 			flushPending,
 		});

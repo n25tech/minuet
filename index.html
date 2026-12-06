@@ -20,22 +20,23 @@
   <script src="js/theme.js?v=2"></script>
   <script src="js/config.js?v=2" defer></script>
   <script src="js/app.js?v=8" defer></script>
+  <script src="js/update.js?v=1" defer></script>
   <script src="js/pomodoro.js?v=3" defer></script>
-  <script src="js/signin.js?v=5" defer></script>
-  <script src="js/sync.js?v=5" defer></script>
+  <script src="js/signin.js?v=6" defer></script>
+  <script src="js/sync.js?v=6" defer></script>
   <script src="js/calendar-core.js?v=3" defer></script>
   <script src="js/tasks-core.js?v=3" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
-  <script src="js/notebook.js?v=10" defer></script>
+  <script src="js/notebook.js?v=12" defer></script>
   <script src="js/todolist.js?v=9" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=5" defer></script>
   <script src="js/settings.js?v=2" defer></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=6">
-  <link rel="stylesheet" href="assets/css/light_theme.css?v=6">
-  <link rel="stylesheet" href="assets/css/dark_theme.css?v=5">
-  <link rel="stylesheet" href="assets/css/main_page.css?v=13">
+  <link rel="stylesheet" href="assets/css/styles.css?v=7">
+  <link rel="stylesheet" href="assets/css/light_theme.css?v=7">
+  <link rel="stylesheet" href="assets/css/dark_theme.css?v=6">
+  <link rel="stylesheet" href="assets/css/main_page.css?v=14">
   <link rel="stylesheet" href="assets/css/notebook.css?v=11">
   <link rel="stylesheet" href="assets/css/calendar.css?v=7">
   <link rel="stylesheet" href="assets/css/settings.css?v=2">
@@ -82,12 +83,17 @@
               <span class="account-caption">Signed in as</span>
               <strong id="account-name" class="account-name"></strong>
               <span id="account-email" class="account-email"></span>
-              <span class="account-caption">To-dos, notes and calendar sync across your devices.</span>
+              <span id="account-sync-status" class="account-caption">To-dos, notes and calendar sync across your devices.</span>
+              <button id="sync-now-button" class="quiet" type="button" onclick="syncNow()" hidden>Sync now</button>
               <button class="signout-button" onclick="signOut()">Sign out</button>
             </div>
           </div>
         </div>
       </nav>
+      <div id="sync-banner" class="sync-banner" role="status" aria-live="polite" hidden>
+        <span id="sync-banner-text"></span>
+        <button type="button" onclick="syncNow()">Sync now</button>
+      </div>
       <main class="views">
         <!-- POMODORO -->
         <section class="view view-pomodoro" data-view="pomodoro">
