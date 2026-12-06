@@ -24,21 +24,21 @@
   <script src="js/pomodoro.js?v=3" defer></script>
   <script src="js/signin.js?v=6" defer></script>
   <script src="js/sync.js?v=6" defer></script>
-  <script src="js/calendar-core.js?v=2" defer></script>
-  <script src="js/tasks-core.js?v=2" defer></script>
+  <script src="js/calendar-core.js?v=3" defer></script>
+  <script src="js/tasks-core.js?v=3" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
   <script src="js/notebook.js?v=12" defer></script>
   <script src="js/todolist.js?v=9" defer></script>
   <script src="js/diary.js?v=2" defer></script>
-  <script src="js/calendar.js?v=4" defer></script>
+  <script src="js/calendar.js?v=5" defer></script>
   <script src="js/settings.js?v=2" defer></script>
   <link rel="stylesheet" href="assets/css/styles.css?v=7">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=7">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=6">
   <link rel="stylesheet" href="assets/css/main_page.css?v=14">
   <link rel="stylesheet" href="assets/css/notebook.css?v=11">
-  <link rel="stylesheet" href="assets/css/calendar.css?v=6">
+  <link rel="stylesheet" href="assets/css/calendar.css?v=7">
   <link rel="stylesheet" href="assets/css/settings.css?v=2">
   <script>
     if ('serviceWorker' in navigator) {
@@ -315,7 +315,16 @@
 
       <dialog id="event-dialog" class="dialog event-dialog">
         <form id="event-form">
+          <div class="field-row dialog-head">
+            <div id="event-type" class="segmented" role="group" aria-label="Type">
+              <button type="button" data-type="event" aria-pressed="true">Event</button>
+              <button type="button" data-type="task" aria-pressed="false">Task</button>
+            </div>
+            <span class="spacer"></span>
+            <label id="event-done-field" class="check" hidden><input type="checkbox" id="event-done"> Completed</label>
+          </div>
           <input type="text" id="event-title" class="dialog-title" placeholder="Add title" aria-label="Title">
+          <p id="event-rescheduled" class="dialog-note" hidden></p>
           <div class="field-row">
             <label class="check"><input type="checkbox" id="event-allday"> All day</label>
             <span class="spacer"></span>
@@ -325,10 +334,10 @@
             </select>
           </div>
           <div class="field-row">
-            <label class="field">Starts
+            <label class="field"><span id="event-start-label">Starts</span>
               <span><input type="date" id="event-start-date" required> <input type="time" id="event-start-time"></span>
             </label>
-            <label class="field">Ends
+            <label class="field" id="event-end-field">Ends
               <span><input type="date" id="event-end-date" required> <input type="time" id="event-end-time"></span>
             </label>
           </div>
@@ -349,9 +358,9 @@
           <div id="event-colors" class="swatches" role="group" aria-label="Colour"></div>
           <textarea id="event-description" placeholder="Description" aria-label="Description"></textarea>
           <fieldset id="event-scope" class="scope" hidden>
-            <legend>This is a repeating event. Apply to</legend>
-            <label class="check"><input type="radio" name="event-scope" value="this" checked> This event only</label>
-            <label class="check"><input type="radio" name="event-scope" value="all"> All events in the series</label>
+            <legend id="event-scope-legend">This is a repeating event. Apply to</legend>
+            <label class="check"><input type="radio" name="event-scope" value="this" checked> <span id="event-scope-this">This event only</span></label>
+            <label class="check"><input type="radio" name="event-scope" value="all"> <span id="event-scope-all">All events in the series</span></label>
           </fieldset>
           <p id="event-error" class="form-error" role="alert" hidden></p>
           <div class="dialog-actions">

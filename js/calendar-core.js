@@ -7,7 +7,13 @@
  *   all-day event: start/end = "YYYY-MM-DD" (end is the last day, inclusive)
  * An event may repeat: repeat = { freq: "daily" | "weekly" | "monthly" | "yearly", until: "YYYY-MM-DD" | null },
  * with exdates = ["YYYY-MM-DD", ...] listing occurrence start dates that were removed or replaced, and
- * moves = { "YYYY-MM-DD": "YYYY-MM-DDTHH:MM" } giving single occurrences a different start (same day).
+ * moves = { "YYYY-MM-DD": "YYYY-MM-DD" | "YYYY-MM-DDTHH:MM" } giving single occurrences a different start.
+ *
+ * A calendar item may also be a task (type = "task"):
+ *   - non-repeating tasks have done: boolean
+ *   - repeating tasks track per-occurrence completion in completed: ["YYYY-MM-DD", ...]
+ *   - an uncompleted task (or the current cycle's uncompleted occurrence of a repeating task) that is
+ *     before today automatically rolls forward day by day to today until completed or the next cycle starts.
  *
  * Anything on the calendar is a "task" in this shape - events, and the notes and checklist entries
  * added to the calendar. A task's status is "committed" (a fixed time; only one committed task can
@@ -69,26 +75,120 @@ function occurrenceStart(start, freq, n) {
 
 const REPEAT_FREQS = ["daily", "weekly", "monthly", "yearly"];
 
+/* Latest valid scheduled occurrence start on or before `today` (and before exclusive `until`), or null. */
+function latestScheduledOccurrence(start, freq, until, today) {
+	const cap = until && addDays(until, -1) < today ? addDays(until, -1) : today;
+	if (startOfDay(start) > cap) return null;
+	if (freq === "daily") return occurrenceStart(start, "daily", daysBetween(start, cap));
+	if (freq === "weekly") return occurrenceStart(start, "weekly", Math.floor(daysBetween(start, cap) / 7));
+	let n = freq === "monthly"
+		? (cap.getFullYear() - start.getFullYear()) * 12 + (cap.getMonth() - start.getMonth())
+		: cap.getFullYear() - start.getFullYear();
+	for (; n >= 0; n--) {
+		const date = occurrenceStart(start, freq, n);
+		if (date && startOfDay(date) <= cap) return date;
+	}
+	return null;
+}
+
+/*
+ * Return a copy of a calendar task with its completion state updated (for `key` when repeating).
+ * When completing a rolled-over occurrence, its displayed start/end is saved so it stays on the
+ * day it was completed instead of jumping back to its original due date.
+ */
+function setTaskDone(event, key, done, currentStart, currentEnd) {
+	const nextDone = !!done;
+	if (event.repeat) {
+		const completed = new Set(event.completed || []);
+		const moves = { ...(event.moves || {}) };
+		if (nextDone) {
+			completed.add(key);
+			if (currentStart) {
+				const moved = event.allDay ? toYMD(currentStart) : toLocalISO(currentStart);
+				const regular = event.allDay ? key : `${key}T${event.start.split("T")[1]}`;
+				if (moved !== regular) moves[key] = moved;
+			}
+		} else {
+			completed.delete(key);
+		}
+		const next = { ...event, completed: [...completed].sort() };
+		if (Object.keys(moves).length) next.moves = moves;
+		else delete next.moves;
+		return next;
+	}
+	const next = { ...event, done: nextDone };
+	if (nextDone && currentStart && currentEnd) {
+		next.start = event.allDay ? toYMD(currentStart) : toLocalISO(currentStart);
+		next.end = event.allDay ? toYMD(addDays(currentEnd, -1)) : toLocalISO(currentEnd);
+	}
+	return next;
+}
+
 /*
  * Every occurrence of `events` overlapping [rangeStart, rangeEnd), as
- * { event, start, end, key } sorted by start. `key` is the occurrence's start date (YYYY-MM-DD).
+ * { event, start, end, key, done?, rolledOver? } sorted by start. `key` is the occurrence's
+ * scheduled start date (YYYY-MM-DD). Uncompleted calendar tasks before `today` roll forward
+ * to `today` (for repeating tasks, only the current cycle rolls forward so past missed cycles
+ * stay incomplete on their own day and don't pile up).
  */
-function expandEvents(events, rangeStart, rangeEnd) {
+function expandEvents(events, rangeStart, rangeEnd, today = startOfDay(new Date())) {
+	const todayStart = startOfDay(today);
 	const occurrences = [];
 	for (const event of events) {
 		if (!event || !event.start) continue;
 		const { start, end } = eventBounds(event);
 		if (Number.isNaN(start.getTime())) continue;
+		const isTask = event.type === "task";
 		const spanDays = daysBetween(start, end);
 		const endOf = s => new Date(s.getFullYear(), s.getMonth(), s.getDate() + spanDays, end.getHours(), end.getMinutes());
 		const freq = event.repeat && REPEAT_FREQS.includes(event.repeat.freq) ? event.repeat.freq : null;
 		if (!freq) {
-			if (start < rangeEnd && end > rangeStart) occurrences.push({ event, start, end, key: toYMD(start) });
+			const done = isTask && !!event.done;
+			let s = start;
+			let e = end;
+			let rolledOver = false;
+			if (isTask && !done && startOfDay(start) < todayStart) {
+				const shift = daysBetween(start, todayStart);
+				s = addDays(start, shift);
+				e = addDays(end, shift);
+				rolledOver = true;
+			}
+			if (s < rangeEnd && e > rangeStart) {
+				occurrences.push({ event, start: s, end: e, key: toYMD(start), ...(isTask ? { done, rolledOver } : {}) });
+			}
 			continue;
 		}
 		const until = event.repeat.until ? addDays(parseLocal(event.repeat.until), 1) : null;
 		const excluded = new Set(event.exdates || []);
+		const completed = isTask ? new Set(event.completed || []) : null;
 		const moves = event.moves || {};
+		const activeRegular = isTask ? latestScheduledOccurrence(start, freq, until, todayStart) : null;
+		const activeKey = activeRegular ? toYMD(activeRegular) : null;
+		const emitted = new Set();
+
+		const emit = regular => {
+			const key = toYMD(regular);
+			if (excluded.has(key) || emitted.has(key)) return;
+			emitted.add(key);
+			const done = isTask && completed.has(key);
+			let s = regular;
+			let e = endOf(regular);
+			if (moves[key]) {
+				s = parseLocal(moves[key]);
+				e = event.allDay ? endOf(s) : new Date(s.getTime() + (endOf(regular) - regular));
+			}
+			let rolledOver = false;
+			if (isTask && !done && key === activeKey && startOfDay(s) < todayStart) {
+				const shift = daysBetween(s, todayStart);
+				s = addDays(s, shift);
+				e = addDays(e, shift);
+				rolledOver = true;
+			}
+			if (e > rangeStart && s < rangeEnd) {
+				occurrences.push({ event, start: s, end: e, key, ...(isTask ? { done, rolledOver } : {}) });
+			}
+		};
+
 		// Skip straight to just before the range rather than walking from the first occurrence.
 		const daysAhead = daysBetween(start, rangeStart) - spanDays;
 		const perStep = { daily: 1, weekly: 7, monthly: 31, yearly: 366 }[freq];
@@ -97,12 +197,14 @@ function expandEvents(events, rangeStart, rangeEnd) {
 			const regular = occurrenceStart(start, freq, n);
 			if (!regular) continue;
 			if (regular >= rangeEnd || (until && regular >= until)) break;
-			const key = toYMD(regular);
-			if (excluded.has(key)) continue;
-			// A moved occurrence keeps its length.
-			const s = moves[key] ? parseLocal(moves[key]) : regular;
-			const e = moves[key] ? new Date(s.getTime() + (endOf(regular) - regular)) : endOf(regular);
-			if (e > rangeStart && s < rangeEnd) occurrences.push({ event, start: s, end: e, key });
+			emit(regular);
+		}
+		if (activeRegular) emit(activeRegular);
+		for (const key of Object.keys(moves)) {
+			if (emitted.has(key) || excluded.has(key)) continue;
+			const regular = event.allDay ? parseLocal(key) : parseLocal(`${key}T${toHM(start)}`);
+			if (Number.isNaN(regular.getTime()) || regular < start || (until && regular >= until)) continue;
+			emit(regular);
 		}
 	}
 	return occurrences.sort((a, b) => a.start - b.start || b.end - a.end);
@@ -149,7 +251,8 @@ const SCHEDULE_HORIZON_DAYS = 180;
  *   patches: Map(task id -> { start, end } | { moves, exdates } | { removed: true })  the same moves,
  *                                     as changes to the stored tasks
  */
-function resolveSchedule(tasks, changedIds) {
+function resolveSchedule(tasks, changedIds, today = startOfDay(new Date())) {
+	const todayStart = startOfDay(today);
 	const result = { demoted: [], moved: [], patches: new Map() };
 	const timed = tasks.filter(task => task && task.start && !task.allDay);
 	const changed = timed.filter(task => changedIds.includes(task.id));
@@ -159,12 +262,18 @@ function resolveSchedule(tasks, changedIds) {
 	let from = null;
 	let to = null;
 	for (const task of changed) {
-		const { start, end } = eventBounds(task);
+		let { start, end } = eventBounds(task);
+		if (task.type === "task" && !task.repeat && !task.done && startOfDay(start) < todayStart) {
+			const shift = daysBetween(start, todayStart);
+			start = addDays(start, shift);
+			end = addDays(end, shift);
+		}
 		const first = startOfDay(start);
 		let last = addDays(startOfDay(end), 1);
 		if (task.repeat) {
 			last = addDays(first, SCHEDULE_HORIZON_DAYS);
 			if (task.repeat.until && addDays(parseLocal(task.repeat.until), 1) < last) last = addDays(parseLocal(task.repeat.until), 1);
+			if (task.type === "task" && addDays(todayStart, 1) > last) last = addDays(todayStart, 1);
 		}
 		if (!from || first < from) from = first;
 		if (!to || last > to) to = last;
@@ -173,7 +282,7 @@ function resolveSchedule(tasks, changedIds) {
 	const overlaps = (a, b) => a.start < b.end && b.start < a.end;
 	const demoted = new Set();
 	const isCommitted = task => task.status === "committed" && !demoted.has(task);
-	let committed = expandEvents(timed.filter(isCommitted), from, to);
+	let committed = expandEvents(timed.filter(isCommitted), from, to, todayStart).filter(occurrence => !occurrence.done);
 	for (const task of changed.filter(isCommitted)) {
 		for (const occurrence of committed) {
 			if (occurrence.event !== task) continue;
@@ -187,7 +296,7 @@ function resolveSchedule(tasks, changedIds) {
 	committed = committed.filter(occurrence => !demoted.has(occurrence.event));
 	if (!committed.length) return result;
 
-	for (const occurrence of expandEvents(timed.filter(task => !isCommitted(task)), from, to)) {
+	for (const occurrence of expandEvents(timed.filter(task => !isCommitted(task)), from, to, todayStart).filter(occurrence => !occurrence.done)) {
 		const blocker = committed.find(other => overlaps(occurrence, other));
 		if (!blocker) continue;
 		const task = occurrence.event;

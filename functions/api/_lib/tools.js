@@ -1,5 +1,5 @@
 import {
-    toYMD, toLocalISO, parseLocal, addDays, eventBounds, expandEvents,
+    toYMD, toLocalISO, parseLocal, startOfDay, addDays, eventBounds, setTaskDone, expandEvents,
     TODO_NOTE_ID, isDefaultNote, clearTask, setRepeat, setStatus, noteHeading, noteTasks,
 } from './core.js';
 import { ToolError, loadWorkspace, mutate, listHistory, undo } from './workspace.js';
@@ -20,8 +20,10 @@ const isDateTime = value => typeof value === 'string' && DATETIME.test(value) &&
 
 const REPEATS = ['none', 'daily', 'weekly', 'monthly', 'yearly'];
 const STATUSES = ['suggested', 'committed'];
+const EVENT_TYPES = ['event', 'task'];
 const EVENT_COLORS = ['green', 'blue', 'red', 'orange', 'purple', 'slate'];
 const NOTE_COLORS = ['default', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple'];
+const todayOf = ctx => startOfDay(parseLocal(ctx.now));
 
 /* ---------- Argument checks ---------- */
 
@@ -133,6 +135,7 @@ const noteView = note => ({
 
 const eventView = event => ({
     id: event.id,
+    type: event.type === 'task' ? 'task' : 'event',
     title: event.title || '',
     start: event.start,
     end: event.end,
@@ -141,6 +144,7 @@ const eventView = event => ({
     ...(event.repeat && event.repeat.until ? { until: event.repeat.until } : {}),
     status: statusOf(event),
     color: event.color || EVENT_COLORS[0],
+    ...(event.type === 'task' ? (event.repeat ? { completed: event.completed || [] } : { done: !!event.done }) : {}),
     ...(event.description ? { description: event.description } : {}),
 });
 
@@ -211,7 +215,8 @@ export const TOOLS = [
                     'Suggested tasks may overlap. Only one committed task can hold a time.',
                     'When a committed task lands on suggested ones they are moved to the next free time that day, or taken off the calendar if the day is full. Write tools report this under "adjustments".',
                     'All-day tasks never clash.',
-                    'Tasks are calendar events, notes with a due date, or checklist entries (to-dos) with a due date.',
+                    'Tasks are calendar events, calendar tasks (type: "task"), notes with a due date, or checklist entries (to-dos) with a due date.',
+                    'Calendar tasks track completion (per occurrence when repeating); uncompleted tasks roll forward to today (for repeating tasks, only the current cycle rolls forward).',
                 ],
                 counts: { notes: notes.length, events: events.length, open_todos: (notes.find(note => note.id === TODO_NOTE_ID).items || []).filter(item => !item.done).length },
                 labels: [...new Set(notes.flatMap(note => note.labels || []))].sort(),
@@ -235,16 +240,18 @@ export const TOOLS = [
             const end = addDays(parseLocal(to), 1);
             if ((end - parseLocal(from)) / 86400000 > 93) throw new ToolError('Ask for at most 92 days at a time.');
             const { notes, events } = await loadWorkspace(ctx.db, ctx.userId);
+            const today = todayOf(ctx);
             return {
-                occurrences: expandEvents([...events, ...noteTasks(notes)], parseLocal(from), end).map(({ event: task, start, end: finish, key }) => ({
+                occurrences: expandEvents([...events, ...noteTasks(notes)], parseLocal(from), end, today).map(({ event: task, start, end: finish, key, done, rolledOver }) => ({
                     task_id: task.id,
-                    kind: task.item ? 'todo' : task.note ? 'note' : 'event',
+                    kind: task.item ? 'todo' : task.note ? 'note' : task.type === 'task' ? 'task' : 'event',
                     title: task.title || '(No title)',
                     start: task.allDay ? toYMD(start) : toLocalISO(start),
                     end: task.allDay ? toYMD(addDays(finish, -1)) : toLocalISO(finish),
                     all_day: !!task.allDay,
                     status: statusOf(task),
                     ...(task.repeat ? { repeat: task.repeat.freq, occurrence: key } : {}),
+                    ...(task.type === 'task' ? { done: !!done, ...(rolledOver ? { rescheduled_from: key } : {}) } : {}),
                     ...(task.item ? { done: !!task.item.done, note_id: task.note.id, todo_id: task.item.id } : {}),
                     ...(task.note && !task.item ? { note_id: task.note.id } : {}),
                 })),
@@ -282,7 +289,7 @@ export const TOOLS = [
 
             const { notes, events } = await loadWorkspace(ctx.db, ctx.userId);
             const tasks = [...events, ...noteTasks(notes)].filter(task => !task.allDay && (avoid === 'all' || task.status === 'committed'));
-            const busy = expandEvents(tasks, parseLocal(from), addDays(parseLocal(to), 1));
+            const busy = expandEvents(tasks, parseLocal(from), addDays(parseLocal(to), 1), todayOf(ctx)).filter(o => !o.done);
             const now = parseLocal(ctx.now);
             const slots = [];
             for (let day = parseLocal(from); toYMD(day) <= to && slots.length < 60; day = addDays(day, 1)) {
@@ -361,16 +368,18 @@ export const TOOLS = [
     {
         name: 'add_event',
         scope: 'suggest',
-        description: 'Add a calendar event. Give start as YYYY-MM-DD for an all-day event or YYYY-MM-DDTHH:MM for a timed one (end defaults to one hour later).',
+        description: 'Add a calendar event or task (pass type: "task" for a task that can be completed and rolls over if unfinished). Give start as YYYY-MM-DD for all-day or YYYY-MM-DDTHH:MM for timed (end defaults to one hour later).',
         inputSchema: {
             type: 'object',
             properties: {
+                type: { type: 'string', enum: EVENT_TYPES, description: 'event (default) or task.' },
                 title: { type: 'string' },
                 start: whenSchema('YYYY-MM-DD or YYYY-MM-DDTHH:MM.'),
-                end: whenSchema('Same form as start. For all-day events this is the last day.'),
+                end: whenSchema('Same form as start. For all-day entries this is the last day.'),
                 repeat: { type: 'string', enum: REPEATS },
-                until: whenSchema('Last date a repeating event occurs, YYYY-MM-DD.'),
+                until: whenSchema('Last date a repeating entry occurs, YYYY-MM-DD.'),
                 status: TASK_PROPERTIES.status,
+                done: { type: 'boolean', description: 'For a non-repeating task only: whether it is already completed.' },
                 description: { type: 'string' },
                 color: { type: 'string', enum: EVENT_COLORS },
             },
@@ -378,12 +387,19 @@ export const TOOLS = [
             additionalProperties: false,
         },
         run(ctx, args) {
+            const type = choice(args, 'type', EVENT_TYPES) || 'event';
             const repeat = choice(args, 'repeat', REPEATS) || 'none';
             const until = when(args, 'until', { dateOnly: true });
             const status = choice(args, 'status', STATUSES) || 'suggested';
+            if (args.done !== undefined) {
+                if (typeof args.done !== 'boolean') throw new ToolError('“done” must be true or false.');
+                if (type !== 'task') throw new ToolError('“done” is only for calendar tasks (pass type: "task").');
+                if (repeat !== 'none') throw new ToolError('A repeating task tracks completion per occurrence; use update_event with “occurrence” to mark one done.');
+            }
             if (status === 'committed') requireManage(ctx, 'Committing a task to a fixed time');
             const event = {
                 id: crypto.randomUUID(),
+                ...(type === 'task' ? { type: 'task' } : {}),
                 title: text(args, 'title', { required: true }).trim(),
                 description: (text(args, 'description', { max: 5000 }) || '').trim(),
                 color: choice(args, 'color', EVENT_COLORS) || EVENT_COLORS[0],
@@ -391,27 +407,31 @@ export const TOOLS = [
                 status,
                 repeat: repeat === 'none' ? null : { freq: repeat, until: until || null },
                 exdates: [],
+                ...(type === 'task' ? (repeat === 'none' ? { done: !!args.done } : { completed: [] }) : {}),
             };
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 draft.events.push(event);
-                return { summary: `Added event “${event.title}”`, taskIds: [event.id], result: { id: event.id } };
-            }).then(outcome => withLatest(ctx, outcome, ws => ({ event: viewOrGone(ws.events.find(e => e.id === event.id), eventView) })));
+                return { summary: `Added ${type} “${event.title}”`, taskIds: [event.id], result: { id: event.id } };
+            }, todayOf(ctx)).then(outcome => withLatest(ctx, outcome, ws => ({ event: viewOrGone(ws.events.find(e => e.id === event.id), eventView) })));
         },
     },
     {
         name: 'update_event',
         scope: 'suggest',
-        description: 'Change a calendar event (the whole series if it repeats). Only the fields you pass change; moving start alone keeps the event\'s length.',
+        description: 'Change a calendar event or task (the whole series if it repeats). Only the fields you pass change; moving start alone keeps its length. To mark one occurrence of a repeating task done/undone, pass “done” and “occurrence”.',
         inputSchema: {
             type: 'object',
             properties: {
                 id: { type: 'string' },
+                type: { type: 'string', enum: EVENT_TYPES },
                 title: { type: 'string' },
                 start: whenSchema('YYYY-MM-DD or YYYY-MM-DDTHH:MM.'),
                 end: whenSchema('Same form as start.'),
                 repeat: { type: 'string', enum: REPEATS },
                 until: whenSchema('Last date it occurs, YYYY-MM-DD; "" for no end.'),
                 status: TASK_PROPERTIES.status,
+                done: { type: 'boolean', description: 'For calendar tasks: mark completed or not completed.' },
+                occurrence: whenSchema('For repeating tasks with “done”: the occurrence key YYYY-MM-DD from list_schedule.'),
                 description: { type: 'string' },
                 color: { type: 'string', enum: EVENT_COLORS },
             },
@@ -420,33 +440,75 @@ export const TOOLS = [
         },
         run(ctx, args) {
             const id = text(args, 'id', { required: true });
+            const type = choice(args, 'type', EVENT_TYPES);
             const title = text(args, 'title');
             const description = text(args, 'description', { max: 5000 });
             const color = choice(args, 'color', EVENT_COLORS);
             const repeat = choice(args, 'repeat', REPEATS);
             const until = when(args, 'until', { dateOnly: true });
             const status = choice(args, 'status', STATUSES);
+            const occurrence = when(args, 'occurrence', { dateOnly: true });
+            if (args.done !== undefined && typeof args.done !== 'boolean') throw new ToolError('“done” must be true or false.');
+            if (occurrence !== undefined && args.done === undefined) throw new ToolError('Pass “done” when specifying “occurrence”.');
+            const today = todayOf(ctx);
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 const event = draft.events.find(candidate => candidate.id === id);
                 if (!event) throw new ToolError(`There is no event with id “${id}”. Use list_schedule to find events.`);
-                if (event.status === 'committed') requireManage(ctx, 'Changing a committed task');
+                const completionOnly = args.done !== undefined && type === undefined && title === undefined && description === undefined
+                    && color === undefined && repeat === undefined && until === undefined && status === undefined
+                    && args.start === undefined && args.end === undefined;
+                if (event.status === 'committed' && !completionOnly) requireManage(ctx, 'Changing a committed task');
                 if (status === 'committed' && event.status !== 'committed') requireManage(ctx, 'Committing a task to a fixed time');
                 const times = eventTimes(args, event);
-                const next = { ...event, ...times };
+                let next = { ...event, ...times };
+                if (type) next.type = type;
                 if (title !== undefined) next.title = title.trim();
                 if (description !== undefined) next.description = description.trim();
                 if (color) next.color = color;
                 if (status) next.status = status;
                 if (repeat !== undefined) next.repeat = repeat === 'none' ? null : { freq: repeat, until: (event.repeat && event.repeat.until) || null };
                 if (until !== undefined && next.repeat) next.repeat = { ...next.repeat, until: until || null };
-                // Skipped and moved occurrences belonged to the old times.
+                // Skipped, moved and completed occurrences belonged to the old times/pattern.
                 if (times.start !== undefined && times.start !== event.start || repeat !== undefined && repeat !== repeatOf(event)) {
                     next.exdates = [];
                     delete next.moves;
+                    if (next.type === 'task' && next.repeat) next.completed = [];
+                }
+                if (next.type !== 'task') {
+                    delete next.done;
+                    delete next.completed;
+                    if (args.done !== undefined) throw new ToolError('“done” is only for calendar tasks.');
+                } else {
+                    if (next.repeat) {
+                        delete next.done;
+                        if (!Array.isArray(next.completed)) next.completed = [];
+                    } else {
+                        delete next.completed;
+                        delete next.moves;
+                    }
+                    if (args.done !== undefined) {
+                        if (next.repeat) {
+                            if (!occurrence) throw new ToolError('Pass “occurrence” (YYYY-MM-DD) to mark one occurrence of a repeating task done or undone.');
+                            const day = parseLocal(occurrence);
+                            const movedDay = next.moves && next.moves[occurrence] ? startOfDay(parseLocal(next.moves[occurrence])) : day;
+                            const from = new Date(Math.min(day, movedDay, today));
+                            const to = addDays(new Date(Math.max(day, movedDay, today)), 1);
+                            const found = expandEvents([next], from, to, today).find(o => o.key === occurrence);
+                            if (!found) throw new ToolError(`This task has no occurrence on ${occurrence}.`);
+                            next = setTaskDone(next, occurrence, args.done, found.start, found.end);
+                        } else {
+                            const { start } = eventBounds(next);
+                            const from = start < today ? startOfDay(start) : today;
+                            const to = addDays(start > today ? startOfDay(start) : today, 2);
+                            const found = expandEvents([next], from, to, today)[0];
+                            next = setTaskDone(next, toYMD(start), args.done, found && found.start, found && found.end);
+                        }
+                    }
                 }
                 draft.events = draft.events.map(existing => existing.id === id ? next : existing);
-                return { summary: `Changed event “${next.title}”`, taskIds: [id], result: { id } };
-            }).then(outcome => withLatest(ctx, outcome, ws => ({ event: viewOrGone(ws.events.find(e => e.id === id), eventView) })));
+                const noun = next.type === 'task' ? 'task' : 'event';
+                return { summary: `Changed ${noun} “${next.title}”`, taskIds: [id], result: { id } };
+            }, today).then(outcome => withLatest(ctx, outcome, ws => ({ event: viewOrGone(ws.events.find(e => e.id === id), eventView) })));
         },
     },
     {
@@ -624,6 +686,7 @@ export const TOOLS = [
             const taskId = text(args, 'task_id', { required: true });
             const start = when(args, 'start', { required: true });
             const occurrence = when(args, 'occurrence', { dateOnly: true });
+            const today = todayOf(ctx);
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 const task = [...draft.events, ...noteTasks(draft.notes)].find(candidate => candidate.id === taskId);
                 if (!task) throw new ToolError(`Nothing on the calendar has task_id “${taskId}”. Use list_schedule to find it.`);
@@ -635,8 +698,12 @@ export const TOOLS = [
                     if (!task.repeat) throw new ToolError('This task doesn\'t repeat; leave “occurrence” out.');
                     if (task.allDay) throw new ToolError('Single occurrences of all-day tasks can\'t be moved.');
                     const day = parseLocal(occurrence);
-                    if (!expandEvents([task], day, addDays(day, 1)).some(o => o.key === occurrence)) throw new ToolError(`This task has no occurrence on ${occurrence}.`);
-                    if (start.slice(0, 10) !== occurrence) throw new ToolError('A single occurrence can only be moved within its own day.');
+                    const movedDay = task.moves && task.moves[occurrence] ? startOfDay(parseLocal(task.moves[occurrence])) : day;
+                    const from = new Date(Math.min(day, movedDay, today));
+                    const to = addDays(new Date(Math.max(day, movedDay, today)), 1);
+                    const found = expandEvents([task], from, to, today).find(o => o.key === occurrence);
+                    if (!found) throw new ToolError(`This task has no occurrence on ${occurrence}.`);
+                    if (start.slice(0, 10) !== toYMD(found.start)) throw new ToolError('A single occurrence can only be moved within its own day.');
                     change = source => ({ ...source, moves: { ...(source.moves || {}), [occurrence]: start } });
                 } else if (task.note) {
                     change = source => { const next = { ...source, due: start }; delete next.exdates; delete next.moves; return next; };
@@ -653,13 +720,13 @@ export const TOOLS = [
                     draft.events = draft.events.map(event => event.id === taskId ? change(event) : event);
                 }
                 return { summary: `Moved “${task.title || '(No title)'}” to ${start}`, taskIds: [taskId], result: { task_id: taskId } };
-            });
+            }, today);
         },
     },
     {
         name: 'delete_event',
         scope: 'manage',
-        description: 'Delete a calendar event (the whole series if it repeats).',
+        description: 'Delete a calendar event or task (the whole series if it repeats).',
         inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
         run(ctx, args) {
             const id = text(args, 'id', { required: true });
@@ -667,7 +734,8 @@ export const TOOLS = [
                 const event = draft.events.find(candidate => candidate.id === id);
                 if (!event) throw new ToolError(`There is no event with id “${id}”.`);
                 draft.events = draft.events.filter(candidate => candidate.id !== id);
-                return { summary: `Deleted event “${event.title || '(No title)'}”`, result: { deleted: id } };
+                const noun = event.type === 'task' ? 'task' : 'event';
+                return { summary: `Deleted ${noun} “${event.title || '(No title)'}”`, result: { deleted: id } };
             });
         },
     },

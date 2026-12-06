@@ -63,13 +63,13 @@ function diff(kind, before, after) {
  *
  * Returns { result, adjustments, historyId }; adjustments lists suggested tasks the rules moved.
  */
-export async function mutate(db, userId, actor, change) {
+export async function mutate(db, userId, actor, change, today) {
     for (let attempt = 0; attempt < 5; attempt++) {
         const workspace = await loadWorkspace(db, userId);
         const draft = { notes: [...workspace.notes], events: [...workspace.events] };
         const { summary, taskIds = [], result } = await change(draft);
 
-        const settled = settleTasks(draft.events, draft.notes, taskIds);
+        const settled = settleTasks(draft.events, draft.notes, taskIds, today);
         // A committed task has to be given a free time by whoever asked for it, not quietly made suggested.
         const refused = settled.demoted.find(({ task }) => taskIds.includes(task.id));
         if (refused) {

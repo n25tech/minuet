@@ -127,8 +127,8 @@ function rescheduled(source, patch, demote) {
  * the affected items are new objects (a suggested event with no room left is dropped), plus
  * resolveSchedule's `moved` and `demoted` lists describing what happened.
  */
-function settleTasks(events, notes, changedIds) {
-	const result = resolveSchedule([...events, ...noteTasks(notes)], changedIds);
+function settleTasks(events, notes, changedIds, today) {
+	const result = resolveSchedule([...events, ...noteTasks(notes)], changedIds, today);
 	const demotedIds = new Set(result.demoted.map(({ task }) => task.id));
 	const touched = id => result.patches.has(id) || demotedIds.has(id);
 	const nextEvents = [];

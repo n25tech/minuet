@@ -200,6 +200,35 @@
   color: var(--text-muted);
 }
 
+/* Calendar tasks: coloured like events, with their own checkbox. */
+.cal-chip.task span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-chip.task input[type="checkbox"],
+.cal-block.task input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--event);
+}
+
+.cal-chip.task.solid.committed input[type="checkbox"],
+.cal-block.task.committed input[type="checkbox"] {
+  accent-color: #ffffff;
+}
+
+.cal-chip.task.complete,
+.cal-block.task.complete {
+  opacity: 0.6;
+}
+
+.cal-chip.task.complete span,
+.cal-block.task.complete strong {
+  text-decoration: line-through;
+}
+
 .cal-more {
   padding: 0 0.3rem;
   border: none;
@@ -390,10 +419,26 @@
 }
 
 .cal-block.todo,
+.cal-block.task,
 .cal-block.short {
   flex-direction: row;
   align-items: center;
   gap: 0.3rem;
+}
+
+.cal-block.task:not(.short) {
+  align-items: flex-start;
+}
+
+.cal-block.task:not(.short) input[type="checkbox"] {
+  margin-top: 2px;
+}
+
+.cal-block-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
 }
 
 .cal-block.short strong {
@@ -432,6 +477,16 @@
 }
 
 /* Event dialog */
+.event-dialog .dialog-head {
+  align-items: center;
+}
+
+.event-dialog .dialog-note {
+  margin: -0.25rem 0 0;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
 .event-dialog .field {
   flex: 1;
   min-width: 11rem;
