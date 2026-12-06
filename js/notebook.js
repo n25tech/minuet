@@ -54,6 +54,7 @@ const ICONS = {
 	add: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z",
 	notes: "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z",
 	markdown: "M20.56 18H3.44C2.65 18 2 17.37 2 16.59V7.41C2 6.63 2.65 6 3.44 6h17.12c.79 0 1.44.63 1.44 1.41v9.18c0 .78-.65 1.41-1.44 1.41zM6.81 15.19v-3.66l1.92 2.35 1.92-2.35v3.66h1.93V8.81h-1.93l-1.92 2.35-1.92-2.35H4.89v6.38h1.92zM19.69 12h-1.92V8.81h-1.92V12h-1.93l2.89 3.28L19.69 12z",
+	search: "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
 };
 
 function icon(name, size = 18) {
@@ -146,6 +147,7 @@ class Notebook {
 	}
 
 	init() {
+		document.getElementById("notes-search-icon").append(icon("search", 18));
 		this.search.addEventListener("input", () => this.render());
 		document.getElementById("notes-new-text").addEventListener("click", () => this.create("plain"));
 		document.getElementById("notes-new-list").append(icon("checklist", 20));

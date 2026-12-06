@@ -33,11 +33,11 @@
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=5" defer></script>
   <script src="js/settings.js?v=2" defer></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=7">
+  <link rel="stylesheet" href="assets/css/styles.css?v=8">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=7">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=6">
   <link rel="stylesheet" href="assets/css/main_page.css?v=14">
-  <link rel="stylesheet" href="assets/css/notebook.css?v=12">
+  <link rel="stylesheet" href="assets/css/notebook.css?v=13">
   <link rel="stylesheet" href="assets/css/calendar.css?v=7">
   <link rel="stylesheet" href="assets/css/settings.css?v=2">
   <script>
@@ -156,7 +156,10 @@
         <!-- NOTES -->
         <section class="view view-notes" data-view="notes" hidden>
           <div class="notes-toolbar">
-            <input type="search" id="notes-search" placeholder="Search notes" aria-label="Search notes">
+            <label class="notes-search-wrap">
+              <span id="notes-search-icon" class="notes-search-icon" aria-hidden="true"></span>
+              <input type="search" id="notes-search" placeholder="Search notes" aria-label="Search notes">
+            </label>
           </div>
           <div class="note-composer">
             <button type="button" id="notes-new-text" class="note-composer-text">Take a note...</button>

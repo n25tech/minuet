@@ -314,7 +314,7 @@ textarea {
   flex-shrink: 0;
 }
 
-
+/* ---------- Soft surfaces ----------
  * The page and its panels are one surface (--surface, from the theme), shaped with two shadows:
  * dark on the bottom right and light on the top left. Raised things stand out of the surface,
  * pressed things (fields, switch tracks) sink into it. */

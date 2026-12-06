@@ -13,8 +13,39 @@
   gap: 0.6rem;
 }
 
-#notes-search {
+.notes-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
   width: min(36rem, 100%);
+  padding: 0.15rem 0.9rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background-color: var(--surface);
+  box-shadow: inset 4px 4px 9px var(--shadow-dark), inset -4px -4px 9px var(--shadow-light);
+  cursor: text;
+}
+
+.notes-search-wrap:focus-within {
+  outline: 2px solid var(--btn-primary-strong);
+  outline-offset: 1px;
+}
+
+.notes-search-icon {
+  display: inline-flex;
+  color: var(--text-muted);
+  flex: none;
+}
+
+.view .notes-search-wrap #notes-search {
+  flex: 1;
+  min-width: 0;
+  padding: 0.45rem 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  outline: none;
 }
 
 /* "Take a note..." bar, as at the top of Keep. */
