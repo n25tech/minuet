@@ -144,6 +144,8 @@ button.icon-button:has(.icon) {
 .notes-grid {
   columns: 16rem;
   column-gap: 1.4rem;
+  padding: 0.35rem 0.25rem 0;
+  margin: -0.35rem -0.25rem 0;
 }
 
 .notes-sections .empty-state {
@@ -280,7 +282,8 @@ button.icon-button:has(.icon) {
 }
 
 .md li.md-task input {
-  margin: 0 0.4em 0 0;
+  --check-size: 0.95rem;
+  margin: -0.15em 0.45em 0 0;
   vertical-align: middle;
 }
 
@@ -383,15 +386,33 @@ button.icon-button:has(.icon) {
 
 .note-card-items {
   list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
   margin: 0;
   padding: 0;
 }
 
 .note-card-items li {
   display: flex;
-  align-items: baseline;
-  gap: 0.45rem;
+  align-items: flex-start;
+  gap: 0.5rem;
   overflow-wrap: anywhere;
+}
+
+.note-card-items li input[type="checkbox"] {
+  margin-top: 0.15rem;
+}
+
+.note-card input[type="checkbox"],
+.note-dialog input[type="checkbox"] {
+  background-color: var(--overlay-soft);
+  box-shadow: none;
+}
+
+.note-card input[type="checkbox"]:checked,
+.note-dialog input[type="checkbox"]:checked {
+  background-color: var(--check-accent);
 }
 
 .note-card-items li.done span,

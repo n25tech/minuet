@@ -188,10 +188,23 @@
   text-overflow: ellipsis;
 }
 
-.cal-chip.todo input,
-.cal-block.todo input {
-  flex: none;
-  margin: 0;
+.cal-chip input[type="checkbox"],
+.cal-block input[type="checkbox"] {
+  --check-size: 0.85rem;
+  border-radius: 4px;
+  background-color: var(--bg-card);
+  box-shadow: none;
+}
+
+.cal-chip input[type="checkbox"]::after,
+.cal-block input[type="checkbox"]::after {
+  border-width: 0 1.8px 1.8px 0;
+}
+
+.cal-chip input[type="checkbox"]:checked,
+.cal-block input[type="checkbox"]:checked {
+  background-color: var(--check-accent);
+  box-shadow: none;
 }
 
 .cal-chip.todo.complete span,
@@ -208,15 +221,22 @@
 
 .cal-chip.task input[type="checkbox"],
 .cal-block.task input[type="checkbox"] {
-  flex: none;
-  margin: 0;
-  cursor: pointer;
-  accent-color: var(--event);
+  --check-accent: var(--event);
+  --check-fg: #ffffff;
+  border-color: var(--event);
 }
 
 .cal-chip.task.solid.committed input[type="checkbox"],
 .cal-block.task.committed input[type="checkbox"] {
-  accent-color: #ffffff;
+  --check-accent: #ffffff;
+  --check-fg: var(--event);
+  border-color: rgba(255, 255, 255, 0.85);
+  background-color: transparent;
+}
+
+.cal-chip.task.solid.committed input[type="checkbox"]:checked,
+.cal-block.task.committed input[type="checkbox"]:checked {
+  background-color: #ffffff;
 }
 
 .cal-chip.task.complete,
