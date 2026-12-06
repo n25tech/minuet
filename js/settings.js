@@ -33,6 +33,8 @@ class SettingsView {
 			el("input", { type: "radio", name: "settings-level", value, checked: value === "suggest" }),
 			el("span", {}, el("strong", {}, level.label), el("small", {}, level.detail)))));
 		this.part("history-refresh").addEventListener("click", () => this.loadHistory());
+		const mcpBox = this.part("mcp-url");
+		if (mcpBox) mcpBox.replaceChildren(this._copyable("MCP server address (OAuth)", this.mcpUrl, "Paste this into Claude, ChatGPT, or Gemini CLI to connect with OAuth."));
 		this._fillTimezones();
 		document.addEventListener("minuet:auth", () => this.load());
 		document.addEventListener("minuet:view", event => { if (event.detail === "settings") this.load(); });
@@ -173,36 +175,38 @@ class SettingsView {
 		}
 	}
 
+	_copyable(label, value, note) {
+		const code = el("code", {}, value);
+		const button = el("button", {
+			type: "button",
+			onclick: async () => {
+				try {
+					await navigator.clipboard.writeText(value);
+					button.textContent = "Copied";
+				} catch {
+					// No clipboard access (older browsers, insecure pages): select it for a manual copy.
+					const range = document.createRange();
+					range.selectNodeContents(code);
+					getSelection().removeAllRanges();
+					getSelection().addRange(range);
+				}
+			},
+		}, "Copy");
+		return el("div", { class: "settings-copy" }, el("strong", {}, label), note ? el("small", {}, note) : null, el("div", { class: "settings-copy-value" }, code, button));
+	}
+
 	/* The one time the token is visible, with the ways to hand it to an assistant. */
 	_showNewToken(created) {
-		const copyable = (label, value, note) => {
-			const button = el("button", {
-				type: "button",
-				onclick: async () => {
-					try {
-						await navigator.clipboard.writeText(value);
-						button.textContent = "Copied";
-					} catch {
-						// No clipboard access (older browsers, insecure pages): select it for a manual copy.
-						const range = document.createRange();
-						range.selectNodeContents(code);
-						getSelection().removeAllRanges();
-						getSelection().addRange(range);
-					}
-				},
-			}, "Copy");
-			const code = el("code", {}, value);
-			return el("div", { class: "settings-copy" }, el("strong", {}, label), note ? el("small", {}, note) : null, el("div", { class: "settings-copy-value" }, code, button));
-		};
 		const box = this.part("new-token");
 		box.replaceChildren(
 			el("h4", {}, `“${created.name}” is ready`),
 			el("p", {}, "Copy what you need now. For your security the token is not shown again; if you lose it, revoke it and create another."),
-			copyable("Token", created.token),
-			copyable("Server address", this.mcpUrl, "For assistants that ask for an MCP server URL and a separate bearer token."),
-			copyable("Address with the token included", `${this.mcpUrl}?token=${created.token}`,
-				"For assistants that only accept a URL, such as a custom connector. Treat this whole address as a password."),
-			copyable("Claude Code", `claude mcp add --transport http minuet ${this.mcpUrl} --header "Authorization: Bearer ${created.token}"`),
+			this._copyable("Token", created.token),
+			this._copyable("Server address", this.mcpUrl, "For assistants that ask for an MCP server URL and a separate bearer token."),
+			this._copyable("Address with the token included", `${this.mcpUrl}?token=${created.token}`,
+				"For clients that only accept a URL. Treat this whole address as a password."),
+			this._copyable("Claude Code", `claude mcp add --transport http minuet ${this.mcpUrl} --header "Authorization: Bearer ${created.token}"`),
+			this._copyable("Gemini CLI", `gemini mcp add --transport http minuet ${this.mcpUrl} -H "Authorization: Bearer ${created.token}"`),
 			el("button", { type: "button", class: "quiet", onclick: () => { box.hidden = true; box.replaceChildren(); } }, "Done, hide it"));
 		box.hidden = false;
 		box.scrollIntoView({ block: "nearest" });
