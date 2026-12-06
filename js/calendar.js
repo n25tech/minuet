@@ -1,10 +1,10 @@
 /*
- * Calendar: month, week and day views over the user's events, plus the notes and checklist
+ * Calendar: month, week and day views over the user's events and tasks, plus the notes and checklist
  * entries that were added to the calendar (read live from notebook.js, never copied).
  *
- * Events are { id, title, start, end, allDay, repeat, exdates, moves, status, color, description, updatedAt }
- * (formats in calendar-core.js), synced to the backend when signed in (see sync.js) and
- * stored in localStorage otherwise.
+ * Calendar items are { id, type: "event" | "task", title, start, end, allDay, repeat, exdates, moves,
+ * done, completed, status, color, description, updatedAt } (formats in calendar-core.js), synced to
+ * the backend when signed in (see sync.js) and stored in localStorage otherwise.
  */
 
 const EVENT_COLORS = ["green", "blue", "red", "orange", "purple", "slate"];
@@ -87,17 +87,21 @@ class CalendarView {
 
 	/* ---------- Data ---------- */
 
-	/* Everything shown in [start, end): event occurrences and calendar to-dos, in one shape. */
+	/* Everything shown in [start, end): event/task occurrences and calendar to-dos, in one shape. */
 	occurrences(start, end) {
-		const items = expandEvents(this.store.items, start, end).map(occurrence => ({
+		const today = startOfDay(new Date());
+		const items = expandEvents(this.store.items, start, end, today).map(occurrence => ({
 			...occurrence,
+			isTask: occurrence.event.type === "task",
+			done: !!occurrence.done,
+			rolledOver: !!occurrence.rolledOver,
 			title: occurrence.event.title || "(No title)",
 			allDay: !!occurrence.event.allDay,
 			committed: occurrence.event.status === "committed",
 			color: EVENT_COLORS.includes(occurrence.event.color) ? occurrence.event.color : EVENT_COLORS[0],
 		}));
 		// Notes, and single checklist entries, that were added to the calendar.
-		for (const occurrence of expandEvents(notebook.calendarEntries(), start, end)) {
+		for (const occurrence of expandEvents(notebook.calendarEntries(), start, end, today)) {
 			const entry = occurrence.event;
 			items.push({ ...occurrence, entry, title: entry.title, allDay: entry.allDay, committed: entry.status === "committed" });
 		}
@@ -135,6 +139,7 @@ class CalendarView {
 				"aria-pressed": String(view === this.view),
 				onclick: () => this.setView(view),
 			}, view[0].toUpperCase() + view.slice(1)))),
+			el("button", { type: "button", onclick: () => this.newTask(this._defaultStart(), true) }, "+ Task"),
 			el("button", { type: "button", class: "primary", onclick: () => this.newEvent(this._defaultStart()) }, "+ Event"));
 	}
 
@@ -151,12 +156,49 @@ class CalendarView {
 		return occurrences.filter(occurrence => occurrence.start < next && occurrence.end > day);
 	}
 
+	_taskTooltip(occurrence, range) {
+		const parts = [occurrence.title];
+		if (range) parts.push(range);
+		if (occurrence.rolledOver) {
+			const original = parseLocal(occurrence.key).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+			parts.push(`Rescheduled from ${original}`);
+		}
+		if (range) parts.push(occurrence.committed ? "Committed" : "Suggested");
+		return parts.join("\n");
+	}
+
+	_taskCheckbox(occurrence) {
+		return el("input", {
+			type: "checkbox",
+			checked: occurrence.done,
+			"aria-label": `Mark ${occurrence.title} complete`,
+			onclick: event => event.stopPropagation(),
+			onchange: () => this.toggleTask(occurrence),
+		});
+	}
+
 	/* A compact one-line entry (month cells and the all-day row). */
 	_chip(occurrence, day) {
 		if (occurrence.entry) return this._entryChip(occurrence);
 		const solid = occurrence.allDay || occurrence.end - occurrence.start >= DAY_MS;
 		const startsToday = !day || toYMD(occurrence.start) === toYMD(day);
 		const time = solid || !startsToday ? "" : formatTime(occurrence.start) + " ";
+		if (occurrence.isTask) {
+			return el("div", {
+				role: "button",
+				tabIndex: 0,
+				class: "cal-chip task" + (solid ? " solid" : "") + (occurrence.done ? " complete" : "") + (occurrence.committed ? " committed" : " suggested"),
+				dataset: { color: occurrence.color },
+				title: this._taskTooltip(occurrence),
+				onclick: event => { event.stopPropagation(); this.editEvent(occurrence); },
+				onkeydown: event => {
+					if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+						event.preventDefault();
+						this.editEvent(occurrence);
+					}
+				},
+			}, this._taskCheckbox(occurrence), el("span", {}, time + occurrence.title));
+		}
 		return el("button", {
 			type: "button",
 			class: "cal-chip" + (solid ? " solid" : "") + (occurrence.committed ? " committed" : " suggested"),
@@ -283,6 +325,27 @@ class CalendarView {
 		if (occurrence.entry) return this._entry(occurrence, "cal-block", `${occurrence.title} · ${formatTime(occurrence.start)}`, style);
 		// Under 45 minutes there is only room for one line.
 		const short = endMin - startMin < 45;
+		if (occurrence.isTask) {
+			return el("div", {
+				role: "button",
+				tabIndex: 0,
+				class: "cal-block task" + (short ? " short" : "") + (occurrence.done ? " complete" : "") + (occurrence.committed ? " committed" : " suggested"),
+				style,
+				dataset: { color: occurrence.color },
+				title: this._taskTooltip(occurrence, range),
+				onclick: event => { event.stopPropagation(); this.editEvent(occurrence); },
+				onkeydown: event => {
+					if (event.target === event.currentTarget && (event.key === "Enter" || event.key === " ")) {
+						event.preventDefault();
+						this.editEvent(occurrence);
+					}
+				},
+			},
+				this._taskCheckbox(occurrence),
+				short
+					? [el("strong", {}, occurrence.title), el("span", {}, formatTime(occurrence.start))]
+					: el("div", { class: "cal-block-text" }, el("strong", {}, occurrence.title), el("span", {}, range)));
+		}
 		return el("button", {
 			type: "button",
 			class: "cal-block" + (short ? " short" : "") + (occurrence.committed ? " committed" : " suggested"),
@@ -293,17 +356,30 @@ class CalendarView {
 		}, el("strong", {}, occurrence.title), el("span", {}, short ? formatTime(occurrence.start) : range));
 	}
 
-	/* ---------- Event dialog ---------- */
+	toggleTask(occurrence) {
+		const { event, key, start, end, done } = occurrence;
+		const updated = setTaskDone(event, key, !done, start, end);
+		this.store.upsert(updated);
+		if (done && updated.status === "committed" && !updated.allDay) settleSchedule([updated.id]);
+	}
+
+	/* ---------- Event / Task dialog ---------- */
 
 	newEvent(start, allDay = false) {
 		const end = allDay ? start : new Date(start.getTime() + 60 * 60 * 1000);
-		this._openDialog(null, { title: "", description: "", color: EVENT_COLORS[0], allDay, repeat: null }, start, end);
+		this._openDialog(null, { type: "event", title: "", description: "", color: EVENT_COLORS[0], allDay, repeat: null }, start, end);
+	}
+
+	newTask(start, allDay = true) {
+		const dayStart = allDay ? startOfDay(start) : start;
+		const end = allDay ? dayStart : new Date(dayStart.getTime() + 60 * 60 * 1000);
+		this._openDialog(null, { type: "task", title: "", description: "", color: EVENT_COLORS[0], allDay, repeat: null, done: false }, dayStart, end);
 	}
 
 	editEvent(occurrence) {
-		const { event, start, end, key } = occurrence;
+		const { event, start, end, key, done, rolledOver } = occurrence;
 		// For an all-day event the stored end is its last day, while occurrence.end is the midnight after it.
-		this._openDialog({ event, key, start }, event, start, event.allDay ? addDays(end, -1) : end);
+		this._openDialog({ event, key, start, end, done: !!done, rolledOver: !!rolledOver }, event, start, event.allDay ? addDays(end, -1) : end);
 	}
 
 	_field(id) {
@@ -312,13 +388,15 @@ class CalendarView {
 
 	_openDialog(editing, event, start, end) {
 		this.editing = editing;
+		this.dialogType = event.type === "task" ? "task" : "event";
 		this.dialogColor = EVENT_COLORS.includes(event.color) ? event.color : EVENT_COLORS[0];
 		this._field("title").value = event.title || "";
+		this._field("done").checked = editing ? !!editing.done : !!event.done;
 		this._field("allday").checked = !!event.allDay;
 		this._field("status").value = event.status === "committed" ? "committed" : "";
 		this._field("start-date").value = toYMD(start);
 		this._field("end-date").value = toYMD(end);
-		// An all-day event still gets sensible times in case "All day" is switched off.
+		// An all-day item still gets sensible times in case "All day" is switched off.
 		this._field("start-time").value = event.allDay ? "09:00" : toHM(start);
 		this._field("end-time").value = event.allDay ? "10:00" : toHM(end);
 		this._field("repeat").value = (event.repeat && event.repeat.freq) || "";
@@ -328,6 +406,14 @@ class CalendarView {
 		const scope = this._field("scope");
 		scope.hidden = !(editing && editing.event.repeat);
 		scope.querySelector('input[value="this"]').checked = true;
+		const rescheduled = this._field("rescheduled");
+		if (editing && editing.rolledOver) {
+			const original = parseLocal(editing.key).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+			rescheduled.textContent = `Rescheduled from ${original} (not yet completed).`;
+			rescheduled.hidden = false;
+		} else {
+			rescheduled.hidden = true;
+		}
 		this._field("error").hidden = true;
 		this.previousStart = this._readStart();
 		this._syncDialog();
@@ -345,13 +431,24 @@ class CalendarView {
 
 	/* Show only the fields that apply to the current choices. */
 	_syncDialog() {
+		const isTask = this.dialogType === "task";
 		const allDay = this._field("allday").checked;
+		const single = !this._field("scope").hidden && this._scope() === "this";
+		document.querySelectorAll("#event-type button").forEach(button => {
+			button.setAttribute("aria-pressed", String(button.dataset.type === this.dialogType));
+		});
+		this._field("done-field").hidden = !(isTask && this.editing && (!this.editing.event.repeat || single));
 		this._field("start-time").hidden = allDay;
 		this._field("end-time").hidden = allDay;
+		this._field("end-field").hidden = isTask && allDay;
+		this._field("start-label").textContent = isTask && allDay ? "Date" : "Starts";
 		// Changing one occurrence of a series can't change how the series repeats.
-		const single = !this._field("scope").hidden && this._scope() === "this";
 		this._field("repeat").closest(".field-row").hidden = single;
 		this._field("until-field").hidden = !this._field("repeat").value;
+		const noun = isTask ? "task" : "event";
+		this._field("scope-legend").textContent = `This is a repeating ${noun}. Apply to`;
+		this._field("scope-this").textContent = `This ${noun} only`;
+		this._field("scope-all").textContent = `All ${noun}s in the series`;
 		document.querySelectorAll("#event-colors button").forEach(button => {
 			button.setAttribute("aria-pressed", String(button.dataset.color === this.dialogColor));
 		});
@@ -366,7 +463,22 @@ class CalendarView {
 			"aria-label": color,
 			onclick: () => { this.dialogColor = color; this._syncDialog(); },
 		})));
-		for (const id of ["allday", "repeat"]) this._field(id).addEventListener("change", () => this._syncDialog());
+		document.querySelectorAll("#event-type button").forEach(button => {
+			button.addEventListener("click", () => {
+				this.dialogType = button.dataset.type;
+				if (this.dialogType === "task" && this._field("allday").checked) {
+					this._field("end-date").value = this._field("start-date").value;
+				}
+				this._syncDialog();
+			});
+		});
+		this._field("allday").addEventListener("change", () => {
+			if (!this._field("allday").checked && this.dialogType === "task") {
+				this._field("end-date").value = this._field("start-date").value;
+			}
+			this._syncDialog();
+		});
+		this._field("repeat").addEventListener("change", () => this._syncDialog());
 		this._field("scope").addEventListener("change", () => this._syncDialog());
 		// Moving the start keeps the event's length, as in Google Calendar.
 		for (const id of ["start-date", "start-time"]) {
@@ -397,11 +509,12 @@ class CalendarView {
 		error.hidden = false;
 	}
 
-	/* The dialog's fields as event properties, or null (with a message shown) when they are invalid. */
+	/* The dialog's fields as event/task properties, or null (with a message shown) when they are invalid. */
 	_readForm() {
+		const type = this.dialogType === "task" ? "task" : "event";
 		const allDay = this._field("allday").checked;
 		const startDate = this._field("start-date").value;
-		const endDate = this._field("end-date").value;
+		const endDate = type === "task" && allDay ? startDate : this._field("end-date").value;
 		const startTime = this._field("start-time").value;
 		const endTime = this._field("end-time").value;
 		if (!startDate || !endDate || (!allDay && (!startTime || !endTime))) {
@@ -421,6 +534,7 @@ class CalendarView {
 			return null;
 		}
 		return {
+			type,
 			title: this._field("title").value.trim(),
 			description: this._field("description").value.trim(),
 			color: this.dialogColor,
@@ -429,27 +543,61 @@ class CalendarView {
 			end,
 			status: this._field("status").value === "committed" ? "committed" : "suggested",
 			repeat: freq ? { freq, until: until || null } : null,
+			done: this._field("done").checked,
 		};
 	}
 
 	_save() {
 		const form = this._readForm();
 		if (!form) return;
+		const { done, ...base } = form;
+		const isTask = form.type === "task";
 		const editing = this.editing;
-		// The events this save writes; the last one is the event as edited.
+		const cleanTaskFields = item => {
+			if (item.type !== "task") {
+				delete item.done;
+				delete item.completed;
+			} else if (item.repeat) {
+				delete item.done;
+				if (!Array.isArray(item.completed)) item.completed = [];
+			} else {
+				delete item.completed;
+				delete item.moves;
+			}
+			return item;
+		};
+		// The items this save writes; the last one is the item as edited.
 		let changes;
 		if (!editing) {
-			changes = [{ id: crypto.randomUUID(), ...form, exdates: [] }];
+			changes = [cleanTaskFields({ id: crypto.randomUUID(), ...base, exdates: [], ...(isTask && !base.repeat ? { done: false } : {}) })];
 		} else if (!editing.event.repeat) {
-			changes = [{ ...editing.event, ...form }];
+			const next = { ...editing.event, ...base };
+			if (isTask) {
+				if (base.repeat) next.completed = done ? [toYMD(parseLocal(base.start))] : [];
+				else next.done = done;
+			}
+			changes = [cleanTaskFields(next)];
 		} else if (this._scope() === "this") {
-			// Take this occurrence out of the series and save the edited copy as its own event.
+			// Take this occurrence out of the series and save the edited copy as its own item.
+			const parent = {
+				...editing.event,
+				exdates: [...(editing.event.exdates || []), editing.key],
+			};
+			if (parent.completed) parent.completed = parent.completed.filter(key => key !== editing.key);
+			if (parent.moves && editing.key in parent.moves) {
+				const moves = { ...parent.moves };
+				delete moves[editing.key];
+				if (Object.keys(moves).length) parent.moves = moves;
+				else delete parent.moves;
+			}
 			changes = [
-				{ ...editing.event, exdates: [...(editing.event.exdates || []), editing.key] },
-				{ id: crypto.randomUUID(), ...form, repeat: null, exdates: [] },
+				parent,
+				cleanTaskFields({ id: crypto.randomUUID(), ...base, repeat: null, exdates: [], ...(isTask ? { done } : {}) }),
 			];
 		} else {
-			changes = [{ ...editing.event, ...form, ...this._seriesDates(editing, form) }];
+			const next = { ...editing.event, ...base, ...this._seriesDates(editing, base) };
+			if (isTask && !base.repeat) next.done = editing.done;
+			changes = [cleanTaskFields(next)];
 		}
 		// Only one committed task can hold a time: refuse rather than silently make this one suggested.
 		const edited = changes[changes.length - 1];
@@ -470,15 +618,41 @@ class CalendarView {
 	 * whole series, move the series by however far that occurrence was moved instead of restarting it there.
 	 */
 	_seriesDates(editing, form) {
-		if (!form.repeat) return {};
+		if (!form.repeat) return { exdates: [], moves: undefined, ...(form.type === "task" ? { completed: undefined } : {}) };
+		const prevFreq = editing.event.repeat && editing.event.repeat.freq;
 		const shift = daysBetween(editing.start, parseLocal(form.start));
 		const span = daysBetween(parseLocal(form.start), parseLocal(form.end));
 		const seriesStart = addDays(startOfDay(parseLocal(editing.event.start)), shift);
 		const format = (date, source) => form.allDay ? toYMD(date) : `${toYMD(date)}T${source.split("T")[1]}`;
+		if (prevFreq !== form.repeat.freq) {
+			return {
+				start: format(seriesStart, form.start),
+				end: format(addDays(seriesStart, span), form.end),
+				exdates: [],
+				moves: undefined,
+				...(form.type === "task" ? { completed: [] } : {}),
+			};
+		}
+		const shiftDate = date => toYMD(addDays(parseLocal(date), shift));
+		let moves = editing.event.moves;
+		if (moves && (shift !== 0 || !!editing.event.allDay !== form.allDay)) {
+			if (!!editing.event.allDay !== form.allDay) {
+				moves = undefined;
+			} else {
+				const shifted = {};
+				for (const [key, value] of Object.entries(moves)) {
+					const moved = addDays(parseLocal(value), shift);
+					shifted[shiftDate(key)] = form.allDay ? toYMD(moved) : toLocalISO(moved);
+				}
+				moves = shifted;
+			}
+		}
 		return {
 			start: format(seriesStart, form.start),
 			end: format(addDays(seriesStart, span), form.end),
-			exdates: (editing.event.exdates || []).map(date => toYMD(addDays(parseLocal(date), shift))),
+			exdates: (editing.event.exdates || []).map(shiftDate),
+			moves,
+			...(form.type === "task" ? { completed: (editing.event.completed || []).map(shiftDate) } : {}),
 		};
 	}
 

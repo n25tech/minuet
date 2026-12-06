@@ -293,3 +293,43 @@ test('Bad tool input is reported to the caller and changes nothing', async () =>
     await assert.rejects(call(token, 'no_such_tool'), /no tool called/);
     assert.deepStrictEqual((await stored(calendarApi)).events, []);
 });
+
+test('Calendar tasks: one-off and repeating tasks track completion, roll over when overdue, and free slots when done', async () => {
+    const { newToken, call, stored } = await setup();
+    const token = (await newToken(ALL)).token;
+    const today = (await call(token, 'get_context')).now.slice(0, 10);
+
+    // An overdue one-off task from the past rolls forward to today in list_schedule.
+    const overdue = await call(token, 'add_event', { type: 'task', title: 'File taxes', start: '2020-04-15' });
+    assert.deepStrictEqual([overdue.event.type, overdue.event.done], ['task', false]);
+    const todaySchedule = await call(token, 'list_schedule', { from: today, to: today });
+    const rolled = todaySchedule.occurrences.find(o => o.task_id === overdue.id);
+    assert.deepStrictEqual([rolled.kind, rolled.start, rolled.done, rolled.rescheduled_from], ['task', today, false, '2020-04-15']);
+
+    // Marking it done freezes its date on today.
+    const completed = await call(token, 'update_event', { id: overdue.id, done: true });
+    assert.deepStrictEqual([completed.event.done, completed.event.start], [true, today]);
+
+    // A monthly repeating task in the future tracks completion per occurrence.
+    const monthly = await call(token, 'add_event', { type: 'task', title: 'Pay rent', start: '2030-03-01', repeat: 'monthly' });
+    await assert.rejects(call(token, 'update_event', { id: monthly.id, done: true }), /Pass “occurrence”/);
+    await call(token, 'update_event', { id: monthly.id, done: true, occurrence: '2030-03-01' });
+    const months = await call(token, 'list_schedule', { from: '2030-03-01', to: '2030-05-01' });
+    assert.deepStrictEqual(
+        months.occurrences.filter(o => o.task_id === monthly.id).map(o => [o.occurrence, o.done, o.kind]),
+        [['2030-03-01', true, 'task'], ['2030-04-01', false, 'task'], ['2030-05-01', false, 'task']],
+    );
+
+    // Completed timed tasks do not block find_free_time.
+    const timed = await call(token, 'add_event', { type: 'task', title: 'Review PR', start: `${day}T09:00`, end: `${day}T11:00` });
+    const beforeFree = await call(token, 'find_free_time', { from: day, to: day, duration_minutes: 60, earliest: '09:00', latest: '12:00' });
+    assert.deepStrictEqual(beforeFree.free, [{ start: `${day}T11:00`, end: `${day}T12:00` }]);
+    await call(token, 'update_event', { id: timed.id, done: true });
+    const afterFree = await call(token, 'find_free_time', { from: day, to: day, duration_minutes: 60, earliest: '09:00', latest: '12:00' });
+    assert.deepStrictEqual(afterFree.free, [{ start: `${day}T09:00`, end: `${day}T12:00` }]);
+
+    // Plain events reject "done".
+    const ev = await call(token, 'add_event', { title: 'Concert', start: day });
+    await assert.rejects(call(token, 'update_event', { id: ev.id, done: true }), /only for calendar tasks/);
+    assert.strictEqual((await stored(calendarApi)).events.filter(e => e.type === 'task').length, 3);
+});
