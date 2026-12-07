@@ -171,7 +171,7 @@ class Notebook {
 		// Code colouring arrives after the first draw; show it once it has.
 		document.addEventListener("minuet:markdown-ready", () => {
 			this.render();
-			this._renderPreview();
+			this._renderPreview(true);
 		});
 		document.addEventListener("minuet:sync", () => {
 			if (!this.draft || this.store.doc.status !== "synced") return;
@@ -543,9 +543,11 @@ class Notebook {
 
 	_edit(note, isNew) {
 		this.draft = { text: "", items: [], labels: [], color: "default", priority: "", ...note };
+		this.draft.labels = Array.isArray(this.draft.labels) ? this.draft.labels : [];
 		this.draft.priority = normalizePriority(this.draft.priority);
 		this.draft.type = noteKind(this.draft);
 		this.draftIsNew = isNew;
+		this._previewText = null;
 		this._pickTextEditor();
 		clearTimeout(this.autosaveTimer);
 		// What's in the store for this note (the same as opened, until an autosave).
@@ -661,9 +663,11 @@ class Notebook {
 		this._scheduleAutosave();
 	}
 
-	_renderPreview() {
+	_renderPreview(force = false) {
 		const preview = this._part("preview");
 		if (preview.hidden || !this.draft) return;
+		if (!force && this._previewText === this.draft.text) return;
+		this._previewText = this.draft.text;
 		preview.replaceChildren(renderMarkdown(this.draft.text));
 		if (!this.draft.text.trim()) preview.append(el("p", { class: "empty-state" }, "Nothing written yet."));
 	}
@@ -672,6 +676,8 @@ class Notebook {
 	_autosize() {
 		const text = this._part("text");
 		if (text.hidden) return;
+		const form = this._part("form");
+		const scrollTop = form ? form.scrollTop : 0;
 		text.style.height = "";
 		// Side by side, the text fills its half and scrolls instead of growing.
 		if (this._part("body").classList.contains("split")) {
@@ -680,6 +686,7 @@ class Notebook {
 		}
 		text.style.minHeight = "0";
 		text.style.minHeight = `${text.scrollHeight + 2}px`;
+		if (form) form.scrollTop = scrollTop;
 	}
 
 	_focusItem(id) {
@@ -693,7 +700,7 @@ class Notebook {
 	   on-screen keyboard. A plain focus() only scrolls it to the form's edge, behind the bar. */
 	_reveal(row) {
 		const form = this._part("form");
-		const bar = form.querySelector(".note-bar");
+		const bar = form.querySelector(".note-footer") || form.querySelector(".note-bar");
 		const view = window.visualViewport;
 		const box = row.getBoundingClientRect();
 		const top = form.getBoundingClientRect().top;
@@ -886,10 +893,12 @@ class Notebook {
 		};
 		box.addEventListener("input", () => this._textChanged(box.value));
 		this._bindFormatting();
-		this._part("labels").addEventListener("input", event => {
+		const syncLabels = event => {
 			this.draft.labels = parseLabels(event.target.value);
 			this._renderDraft();
-		});
+		};
+		this._part("labels").addEventListener("input", syncLabels);
+		this._part("labels").addEventListener("change", syncLabels);
 		this._part("pin").addEventListener("click", () => {
 			this.draft.pinned = !this.draft.pinned;
 			if (this.draft.pinned) delete this.draft.archived;

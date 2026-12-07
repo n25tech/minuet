@@ -65,14 +65,6 @@ async function refreshSession() {
     return window.minuetAuth.user;
 }
 
-// Start with the last remembered account so cached notes can render immediately,
-// while checkSession() confirms the session in the background.
-window.minuetAuth.user = knownUser();
-renderAuthUI();
-
-// Resolves once the initial session check has finished; data modules wait on this.
-window.minuetAuth.ready = refreshSession();
-
 // Back online (or back to the tab after a while): confirm the session, which also keeps it alive.
 async function recheckSession() {
     const user = await checkSession();
@@ -81,13 +73,6 @@ async function recheckSession() {
     if ((before && before.userId) !== (user && user.userId)) setCurrentUser(user);
     else if (user) { window.minuetAuth.user = user; rememberUser(user); renderAuthUI(); }
 }
-let lastSessionCheck = Date.now();
-window.addEventListener("online", recheckSession);
-document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState !== "visible" || Date.now() - lastSessionCheck < 60 * 60 * 1000) return;
-    lastSessionCheck = Date.now();
-    recheckSession();
-});
 
 async function handleCredentialResponse(response) {
     try {
@@ -295,3 +280,19 @@ document.addEventListener("click", (event) => {
 window.onGoogleLibraryLoad = () => {
     initGoogleAuth();
 };
+
+// Start with the last remembered account so cached notes can render immediately,
+// while checkSession() confirms the session in the background.
+window.minuetAuth.user = knownUser();
+renderAuthUI();
+
+// Resolves once the initial session check has finished; data modules wait on this.
+window.minuetAuth.ready = refreshSession();
+
+let lastSessionCheck = Date.now();
+window.addEventListener("online", recheckSession);
+document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState !== "visible" || Date.now() - lastSessionCheck < 60 * 60 * 1000) return;
+    lastSessionCheck = Date.now();
+    recheckSession();
+});

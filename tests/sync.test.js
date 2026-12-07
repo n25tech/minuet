@@ -256,6 +256,49 @@ function loadSignin({ storage, user, answer, session = user }) {
 // Storage keys other than the remembered account.
 const dataKeys = storage => [...storage.keys()].filter(key => key !== 'auth_user').sort();
 
+test('signin.js renders auth UI and sync status on initial load without TDZ errors', async () => {
+    const makeEl = () => ({
+        hidden: false, textContent: '', innerHTML: '', title: '', dataset: {}, children: [],
+        attrs: {},
+        classList: { toggle() {} },
+        setAttribute(k, v) { this.attrs[k] = v; },
+        removeAttribute(k) { delete this.attrs[k]; },
+        append(...items) { this.children.push(...items); },
+        querySelector() { return { dataset: {} }; },
+    });
+    const els = Object.fromEntries([
+        'signin-toggle', 'signin-methods', 'account-panel', 'account-name', 'account-email',
+        'account-sync-status', 'sync-now-button', 'sync-banner', 'sync-banner-text',
+    ].map(id => [id, makeEl()]));
+    const user = { userId: 'user-1', name: 'Me', email: 'me@example.com' };
+    const storage = new Map([['auth_user', JSON.stringify(user)]]);
+    const sandbox = {
+        console, CustomEvent,
+        window: { APP_CONFIG: { BACKEND_API_URL: '' }, addEventListener() {} },
+        document: {
+            getElementById: id => els[id] || null,
+            createElement: () => makeEl(),
+            createTextNode: text => text,
+            addEventListener() {},
+            dispatchEvent() {},
+        },
+        localStorage: {
+            get length() { return storage.size; },
+            key: i => [...storage.keys()][i] ?? null,
+            getItem: key => storage.has(key) ? storage.get(key) : null,
+            setItem: (key, value) => storage.set(key, String(value)),
+            removeItem: key => storage.delete(key),
+        },
+        fetch: async () => new Response(JSON.stringify(user)),
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(readFileSync(new URL('../js/signin.js', import.meta.url), 'utf8'), sandbox);
+    assert.strictEqual(sandbox.window.minuetAuth.user.userId, 'user-1');
+    assert.ok(sandbox.window.minuetAuth.ready);
+    assert.match(els['account-sync-status'].textContent, /synced/i);
+    await sandbox.window.minuetAuth.ready;
+});
+
 test('Sign out with unsynced edits asks first, then deletes only that user\'s copies', async () => {
     const unsynced = () => new Map([
         ['notes:unsynced:user-1', '{}'],
