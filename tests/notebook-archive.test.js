@@ -221,3 +221,25 @@ test('Note editor archives, unarchives, and unarchives when pinning an archived 
     assert.equal(!!notebook.store.get('n1').archived, false);
     assert.equal(notebook.store.get('n1').pinned, true);
 });
+
+test('Changing labels works via input/change, handles missing labels array, and keeps editor panels in sticky footer', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const footerMatch = html.match(/<div class="note-footer">([\s\S]*?)<\/div>\s*<\/form>/);
+    assert.ok(footerMatch, 'note-footer wrapper should exist inside note-form');
+    for (const id of ['note-panel-colors', 'note-panel-priority', 'note-panel-labels', 'note-bar']) {
+        assert.ok(footerMatch[1].includes(id), `${id} should be inside sticky note-footer`);
+    }
+
+    const notes = [
+        { id: 'n1', type: 'plain', title: 'Munnar trip distance', text: 'Long note\n'.repeat(80), labels: null, pinned: false, updatedAt: 20 },
+    ];
+    const { notebook, elements } = loadNotebook(notes);
+    notebook.open('n1');
+    elements['note-form'].scrollTop = 420;
+    elements['note-labels'].value = 'travel, kerala';
+    elements['note-labels'].dispatch('change', { target: elements['note-labels'] });
+    assert.deepStrictEqual(plain(notebook.draft.labels), ['travel', 'kerala']);
+    assert.equal(elements['note-form'].scrollTop, 420);
+    elements['note-dialog'].close();
+    assert.deepStrictEqual(plain(notebook.store.get('n1').labels), ['travel', 'kerala']);
+});

@@ -919,18 +919,31 @@ button.icon-button:has(.icon) {
   background-color: var(--overlay-soft);
 }
 
-/* Bottom bar: colour, labels, options menu ... edited time, Close. */
-/* Stays at the bottom of the editor while a long note scrolls under it. */
-.note-bar {
+/* Sticky bottom area: colour/priority/label panels (when open) and the action bar.
+   Stays at the bottom of the editor while a long note scrolls under it, so opening a panel
+   never hides it below the fold or behind the bar. */
+.note-footer {
   position: sticky;
   bottom: 0;
   z-index: 4;
   display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin: 0.2rem calc(-1 * var(--note-pad)) 0;
+  padding: 0.3rem var(--note-pad) 0.6rem;
+  background-color: var(--note-bg, var(--bg-card));
+}
+
+.note-footer:has(> :not(.note-bar):not([hidden])) {
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border-soft);
+}
+
+.note-bar {
+  display: flex;
   align-items: center;
   gap: 0.15rem;
-  margin: 0.2rem calc(-1 * var(--note-pad)) 0;
-  padding: 0.3rem calc(var(--note-pad) - 0.5rem) 0.6rem;
-  background-color: var(--note-bg, var(--bg-card));
+  margin: 0 -0.5rem;
 }
 
 .note-edited {

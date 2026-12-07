@@ -22,13 +22,13 @@
   <script src="js/app.js?v=9" defer></script>
   <script src="js/update.js?v=1" defer></script>
   <script src="js/pomodoro.js?v=3" defer></script>
-  <script src="js/signin.js?v=6" defer></script>
+  <script src="js/signin.js?v=7" defer></script>
   <script src="js/sync.js?v=6" defer></script>
   <script src="js/calendar-core.js?v=3" defer></script>
   <script src="js/tasks-core.js?v=5" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
-  <script src="js/notebook.js?v=15" defer></script>
+  <script src="js/notebook.js?v=16" defer></script>
   <script src="js/todolist.js?v=9" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=7" defer></script>
@@ -37,7 +37,7 @@
   <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
   <link rel="stylesheet" href="assets/css/main_page.css?v=15">
-  <link rel="stylesheet" href="assets/css/notebook.css?v=16">
+  <link rel="stylesheet" href="assets/css/notebook.css?v=17">
   <link rel="stylesheet" href="assets/css/calendar.css?v=9">
   <link rel="stylesheet" href="assets/css/settings.css?v=2">
   <script>
@@ -296,28 +296,30 @@
             <button type="button" id="note-when-remove" class="icon-button" title="Remove note from calendar" aria-label="Remove note from calendar"></button>
           </div>
           <div id="note-chips" class="note-card-labels"></div>
-          <div id="note-panel-colors" class="swatches" role="group" aria-label="Colour" hidden></div>
-          <div id="note-panel-priority" class="segmented note-priority-picker" role="group" aria-label="Priority" hidden></div>
-          <label id="note-panel-labels" class="field" hidden>Labels (comma separated)
-            <input type="text" id="note-labels" list="note-label-options" placeholder="e.g. work, ideas">
-            <datalist id="note-label-options"></datalist>
-          </label>
-          <div class="note-bar">
-            <button type="button" id="note-color-button" class="icon-button" title="Colour" aria-label="Colour"></button>
-            <button type="button" id="note-priority-button" class="icon-button" title="Priority" aria-label="Priority"></button>
-            <button type="button" id="note-label-button" class="icon-button" title="Labels" aria-label="Labels"></button>
-            <button type="button" id="note-archive-button" class="icon-button" title="Archive note" aria-label="Archive note"></button>
-            <div class="menu-wrap">
-              <button type="button" id="note-settings" class="icon-button" title="Note options" aria-label="Note options" aria-haspopup="menu" aria-expanded="false"></button>
-              <div id="note-menu" class="menu" role="menu" hidden>
-                <button type="button" role="menuitem" id="note-to-plain"></button>
-                <button type="button" role="menuitem" id="note-to-list"></button>
-                <button type="button" role="menuitem" id="note-to-markdown"></button>
-                <button type="button" role="menuitem" id="note-toggle-calendar"></button>
-                <button type="button" role="menuitem" id="note-delete" class="danger">Delete note</button>
+          <div class="note-footer">
+            <div id="note-panel-colors" class="swatches" role="group" aria-label="Colour" hidden></div>
+            <div id="note-panel-priority" class="segmented note-priority-picker" role="group" aria-label="Priority" hidden></div>
+            <label id="note-panel-labels" class="field" hidden>Labels (comma separated)
+              <input type="text" id="note-labels" list="note-label-options" placeholder="e.g. work, ideas">
+              <datalist id="note-label-options"></datalist>
+            </label>
+            <div class="note-bar">
+              <button type="button" id="note-color-button" class="icon-button" title="Colour" aria-label="Colour"></button>
+              <button type="button" id="note-priority-button" class="icon-button" title="Priority" aria-label="Priority"></button>
+              <button type="button" id="note-label-button" class="icon-button" title="Labels" aria-label="Labels"></button>
+              <button type="button" id="note-archive-button" class="icon-button" title="Archive note" aria-label="Archive note"></button>
+              <div class="menu-wrap">
+                <button type="button" id="note-settings" class="icon-button" title="Note options" aria-label="Note options" aria-haspopup="menu" aria-expanded="false"></button>
+                <div id="note-menu" class="menu" role="menu" hidden>
+                  <button type="button" role="menuitem" id="note-to-plain"></button>
+                  <button type="button" role="menuitem" id="note-to-list"></button>
+                  <button type="button" role="menuitem" id="note-to-markdown"></button>
+                  <button type="button" role="menuitem" id="note-toggle-calendar"></button>
+                  <button type="button" role="menuitem" id="note-delete" class="danger">Delete note</button>
+                </div>
               </div>
+              <span id="note-edited" class="note-edited" aria-live="polite"></span>
             </div>
-            <span id="note-edited" class="note-edited" aria-live="polite"></span>
           </div>
         </form>
       </dialog>
