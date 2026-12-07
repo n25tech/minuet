@@ -59,6 +59,8 @@ const ICONS = {
 	search: "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
 	archive: "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z",
 	unarchive: "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 9.5l5.5 5.5H14v2h-4v-2H6.5L12 9.5zM5.12 5l.81-1h12l.94 1H5.12z",
+	drag: "M11 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-2-8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 4c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z",
+	toTop: "M8 11h3v10h2V11h3l-4-4-4 4zM4 3v2h16V3H4z",
 };
 
 function icon(name, size = 18) {
@@ -718,10 +720,10 @@ class Notebook {
 		const open = items.filter(item => !item.done);
 		const done = items.filter(item => item.done);
 		this._part("items").replaceChildren(
-			...open.map(item => this._itemRow(item)),
+			...open.map((item, index) => this._itemRow(item, index, open.length)),
 			el("button", { type: "button", class: "note-add-item", onclick: () => this._addItem() }, icon("add"), "List item"),
 			...(done.length ? [el("div", { class: "note-done-divider" }, `${done.length} ticked ${done.length === 1 ? "item" : "items"}`)] : []),
-			...done.map(item => this._itemRow(item)));
+			...done.map((item, index) => this._itemRow(item, index, done.length)));
 	}
 
 	_addItem(after) {
@@ -734,7 +736,121 @@ class Notebook {
 		this._focusItem(item.id);
 	}
 
-	_itemRow(item) {
+	/* Apply a new order for either the unticked (isDone=false) or ticked (isDone=true) entries. */
+	_reorderGroup(isDone, orderedIds) {
+		if (!this.draft) return false;
+		const items = this.draft.items;
+		const byId = new Map(items.map(item => [item.id, item]));
+		const before = items.filter(item => !!item.done === isDone).map(item => item.id);
+		if (orderedIds.length !== before.length || orderedIds.every((id, index) => id === before[index])) return false;
+		const reordered = orderedIds.map(id => byId.get(id)).filter(Boolean);
+		const others = items.filter(item => !!item.done !== isDone);
+		this.draft.items = isDone ? [...others, ...reordered] : [...reordered, ...others];
+		this._renderItems();
+		this._scheduleAutosave();
+		return true;
+	}
+
+	_moveItemToIndex(itemId, targetIndex) {
+		if (!this.draft) return false;
+		const item = this.draft.items.find(other => other.id === itemId);
+		if (!item) return false;
+		const isDone = !!item.done;
+		const group = this.draft.items.filter(other => !!other.done === isDone).map(other => other.id);
+		const from = group.indexOf(itemId);
+		const to = Math.max(0, Math.min(targetIndex, group.length - 1));
+		if (from === -1 || from === to) return false;
+		group.splice(from, 1);
+		group.splice(to, 0, itemId);
+		return this._reorderGroup(isDone, group);
+	}
+
+	_moveItemBy(itemId, delta) {
+		if (!this.draft) return false;
+		const item = this.draft.items.find(other => other.id === itemId);
+		if (!item) return false;
+		const group = this.draft.items.filter(other => !!other.done === !!item.done).map(other => other.id);
+		const from = group.indexOf(itemId);
+		if (from === -1) return false;
+		return this._moveItemToIndex(itemId, from + delta);
+	}
+
+	_moveItemToTop(itemId) {
+		return this._moveItemToIndex(itemId, 0);
+	}
+
+	_focusHandle(id) {
+		const handle = this._part("items").querySelector(`[data-item-id="${id}"] .note-item-drag`);
+		if (!handle) return;
+		handle.focus({ preventScroll: true });
+		this._reveal(handle.closest(".note-item"));
+	}
+
+	_startItemDrag(event, row, item) {
+		if (event.pointerType === "mouse" && event.button !== 0) return;
+		const container = this._part("items");
+		const form = this._part("form");
+		const isDone = !!item.done;
+		const selector = isDone ? ".note-item.done" : ".note-item:not(.done)";
+		const groupRows = () => [...container.querySelectorAll(selector)];
+		if (groupRows().length < 2) return;
+
+		event.preventDefault();
+		const pointerId = event.pointerId;
+		if (container.setPointerCapture) {
+			try { container.setPointerCapture(pointerId); } catch { /* unsupported or synthetic event */ }
+		}
+		row.classList.add("dragging");
+		container.classList.add("dragging-items");
+
+		const moveToY = clientY => {
+			const siblings = groupRows().filter(other => other !== row);
+			const before = siblings.find(other => {
+				const rect = other.getBoundingClientRect();
+				return clientY < rect.top + rect.height / 2;
+			});
+			if (before) {
+				if (row.nextElementSibling !== before) container.insertBefore(row, before);
+			} else if (siblings.length) {
+				const last = siblings[siblings.length - 1];
+				if (last.nextElementSibling !== row) last.after(row);
+			}
+			if (form && form.getBoundingClientRect) {
+				const box = form.getBoundingClientRect();
+				const footer = form.querySelector(".note-footer") || form.querySelector(".note-bar");
+				const bottomEdge = footer ? footer.getBoundingClientRect().top : box.bottom;
+				const edge = 48;
+				if (clientY < box.top + edge) form.scrollTop -= 12;
+				else if (clientY > bottomEdge - edge) form.scrollTop += 12;
+			}
+		};
+
+		const onMove = moveEvent => {
+			if (moveEvent.pointerId !== pointerId) return;
+			moveEvent.preventDefault();
+			moveToY(moveEvent.clientY);
+		};
+
+		const finish = endEvent => {
+			if (endEvent && endEvent.pointerId !== undefined && endEvent.pointerId !== pointerId) return;
+			window.removeEventListener("pointermove", onMove);
+			window.removeEventListener("pointerup", finish);
+			window.removeEventListener("pointercancel", finish);
+			if (container.releasePointerCapture) {
+				try { container.releasePointerCapture(pointerId); } catch { /* already released */ }
+			}
+			row.classList.remove("dragging");
+			container.classList.remove("dragging-items");
+			const orderedIds = groupRows().map(el => el.dataset.itemId);
+			this._reorderGroup(isDone, orderedIds);
+		};
+
+		window.addEventListener("pointermove", onMove);
+		window.addEventListener("pointerup", finish);
+		window.addEventListener("pointercancel", finish);
+	}
+
+	_itemRow(item, index = 0, groupLength = 1) {
 		const input = el("input", {
 			type: "text",
 			value: item.text,
@@ -745,22 +861,68 @@ class Notebook {
 			oninput: () => { item.text = input.value; },
 			onkeydown: event => {
 				if (event.isComposing) return;   // Enter is choosing a word in an input method
+				if (event.altKey && !event.ctrlKey && !event.metaKey) {
+					if (event.key === "ArrowUp") {
+						event.preventDefault();
+						if (event.shiftKey ? this._moveItemToTop(item.id) : this._moveItemBy(item.id, -1)) this._focusItem(item.id);
+						return;
+					}
+					if (event.key === "ArrowDown") {
+						event.preventDefault();
+						if (this._moveItemBy(item.id, 1)) this._focusItem(item.id);
+						return;
+					}
+					if (event.key === "Home") {
+						event.preventDefault();
+						if (this._moveItemToTop(item.id)) this._focusItem(item.id);
+						return;
+					}
+				}
 				if (event.key === "Enter") {
 					event.preventDefault();
 					this._addItem(item);
 				} else if (event.key === "Backspace" && !input.value && this.draft.items.length > 1) {
 					event.preventDefault();
-					const index = this.draft.items.indexOf(item);
-					const previous = this.draft.items[index - 1] || this.draft.items[index + 1];
-					this.draft.items.splice(index, 1);
+					const idx = this.draft.items.indexOf(item);
+					const previous = this.draft.items[idx - 1] || this.draft.items[idx + 1];
+					this.draft.items.splice(idx, 1);
 					this._renderItems();
+					this._scheduleAutosave();
 					this._focusItem(previous.id);
 				}
 			},
 		});
 		const calendarLabel = item.calendar ? "Remove entry from calendar" : "Add entry to calendar";
+		const dragHandle = groupLength > 1 ? el("button", {
+			type: "button",
+			class: "icon-button note-item-drag",
+			title: "Drag to reorder (or use Arrow keys)",
+			"aria-label": "Reorder entry",
+			onkeydown: event => {
+				if (event.key === "ArrowUp") {
+					event.preventDefault();
+					if (this._moveItemBy(item.id, -1)) this._focusHandle(item.id);
+				} else if (event.key === "ArrowDown") {
+					event.preventDefault();
+					if (this._moveItemBy(item.id, 1)) this._focusHandle(item.id);
+				} else if (event.key === "Home") {
+					event.preventDefault();
+					if (this._moveItemToTop(item.id)) this._focusHandle(item.id);
+				}
+			},
+		}, icon("drag", 16)) : null;
+		const moveTopButton = index > 0 ? el("button", {
+			type: "button",
+			class: "icon-button note-item-top",
+			title: "Move to top",
+			"aria-label": "Move to top",
+			onclick: () => {
+				if (this._moveItemToTop(item.id)) this._focusItem(item.id);
+			},
+		}, icon("toTop", 16)) : null;
 		const row = el("div", { class: "note-item" + (item.done ? " done" : ""), dataset: { itemId: item.id } },
 			el("div", { class: "note-item-main" },
+				dragHandle,
 				el("input", {
 					type: "checkbox",
 					checked: !!item.done,
@@ -768,6 +930,7 @@ class Notebook {
 					onchange: event => { item.done = event.target.checked; this._renderItems(); },
 				}),
 				input,
+				moveTopButton,
 				el("button", {
 					type: "button",
 					class: "icon-button note-item-calendar",
@@ -782,6 +945,7 @@ class Notebook {
 							item.due = item.due || toYMD(new Date());
 						}
 						this._renderItems();
+						this._scheduleAutosave();
 						this._focusItem(item.id);
 					},
 				}, icon("calendar", 16)),
@@ -790,8 +954,10 @@ class Notebook {
 					onclick: () => {
 						this.draft.items = this.draft.items.filter(other => other !== item);
 						this._renderItems();
+						this._scheduleAutosave();
 					},
 				}, icon("close", 16))));
+		if (dragHandle) dragHandle.addEventListener("pointerdown", event => this._startItemDrag(event, row, item));
 		// The date and time only appear once the entry is on the calendar.
 		if (item.calendar) {
 			const [dueDate = "", dueTime = ""] = (item.due || "").split("T");
