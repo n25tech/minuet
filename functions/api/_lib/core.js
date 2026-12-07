@@ -369,7 +369,7 @@ const hasPomodoroLabel = note => (note.labels || []).some(label => String(label)
 
 function pomodoroNotes(notes, type) {
 	const defaultId = type === "list" ? TODO_NOTE_ID : DIARY_NOTE_ID;
-	const others = notes.filter(note => !isDefaultNote(note) && hasPomodoroLabel(note) && (note.type === "list") === (type === "list"))
+	const others = notes.filter(note => !isDefaultNote(note) && !note.archived && hasPomodoroLabel(note) && (note.type === "list") === (type === "list"))
 		.sort((a, b) => noteHeading(a).localeCompare(noteHeading(b)));
 	return [notes.find(note => note.id === defaultId) || newDefaultNote(defaultId), ...others];
 }
@@ -501,6 +501,7 @@ function noteTasks(notes) {
 		});
 	};
 	for (const note of notes) {
+		if (note.archived) continue;
 		if (note.calendar && typeof note.due === "string") add(`note:${note.id}`, note, null, noteHeading(note), note);
 		if (note.type !== "list") continue;
 		for (const item of note.items || []) {

@@ -386,3 +386,53 @@ test('Calendar events and tasks support priority and expanded colour palette via
     const schedAfter = await call(token, 'list_schedule', { from: day, to: day });
     assert.strictEqual('priority' in schedAfter.occurrences.find(o => o.task_id === ev.id), false);
 });
+
+test('Notes can be archived and unarchived via MCP, hiding them from active lists and schedule', async () => {
+    const { newToken, call } = await setup();
+    const token = (await newToken(ALL, 'Assistant')).token;
+
+    const created = await call(token, 'create_note', {
+        title: 'Sprint retro',
+        text: 'What went well',
+        labels: ['work'],
+        pinned_to_home: true,
+        due: `${day}T10:00`,
+    });
+    assert.strictEqual(created.note.archived, false);
+    assert.strictEqual(created.note.pinned_to_home, true);
+
+    // Default notes can't be archived; a note can't be both pinned and archived.
+    await assert.rejects(call(token, 'update_note', { id: 'pomodoro-todo', archived: true }), /can't be archived/);
+    await assert.rejects(call(token, 'update_note', { id: created.id, archived: true, pinned_to_home: true }), /both pinned and archived/);
+    await assert.rejects(call(token, 'list_notes', { archived: 'yes' }), /true or false/);
+
+    // Archiving unpins the note, hides it from default list_notes and schedule, and shows it under archived: true.
+    const archived = await call(token, 'update_note', { id: created.id, archived: true });
+    assert.deepStrictEqual([archived.note.archived, archived.note.pinned_to_home], [true, false]);
+    assert.deepStrictEqual((await call(token, 'list_notes', { label: 'work' })).notes, []);
+    assert.deepStrictEqual((await call(token, 'list_notes', { archived: true })).notes.map(n => [n.title, n.archived]), [['Sprint retro', true]]);
+    assert.strictEqual((await call(token, 'get_note', { id: created.id })).archived, true);
+
+    const ctx = await call(token, 'get_context');
+    assert.strictEqual(ctx.counts.archived_notes, 1);
+    assert.ok(!ctx.labels.includes('work'));
+    assert.deepStrictEqual((await call(token, 'list_schedule', { from: day, to: day })).occurrences, []);
+
+    const history = (await call(token, 'list_history')).changes;
+    assert.strictEqual(history[0].summary, 'Archived note “Sprint retro”');
+
+    // Pinning an archived note unarchives it and puts its calendar entry back on the schedule.
+    const repinned = await call(token, 'update_note', { id: created.id, pinned_to_home: true });
+    assert.deepStrictEqual([repinned.note.archived, repinned.note.pinned_to_home], [false, true]);
+    assert.strictEqual((await call(token, 'list_schedule', { from: day, to: day })).occurrences.length, 1);
+
+    // Explicit unarchive also works and can be undone via undo_change.
+    const rearchived = await call(token, 'update_note', { id: created.id, archived: true });
+    const unarchived = await call(token, 'update_note', { id: created.id, archived: false });
+    assert.strictEqual(unarchived.note.archived, false);
+    assert.strictEqual((await call(token, 'list_history')).changes[0].summary, 'Unarchived note “Sprint retro”');
+    await call(token, 'undo_change', { id: unarchived.change_id });
+    assert.strictEqual((await call(token, 'get_note', { id: created.id })).archived, true);
+    await call(token, 'undo_change', { id: rearchived.change_id });
+    assert.strictEqual((await call(token, 'get_note', { id: created.id })).archived, false);
+});

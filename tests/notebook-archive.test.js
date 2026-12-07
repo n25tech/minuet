@@ -1,0 +1,223 @@
+import test from 'node:test';
+import assert from 'node:assert';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+
+// Runs the real notebook.js archive logic against minimal DOM stubs.
+const source = file => readFileSync(new URL(`../js/${file}`, import.meta.url), 'utf8');
+
+function node(tag = 'div', props = {}) {
+    const el = {
+        tag,
+        className: props.class || '',
+        dataset: { ...(props.dataset || {}) },
+        attrs: {},
+        style: {},
+        hidden: false,
+        value: '',
+        textContent: '',
+        innerHTML: '',
+        placeholder: '',
+        children: [],
+        listeners: {},
+        classList: {
+            set: new Set(),
+            toggle(name, force) { if (force === undefined) { if (this.set.has(name)) this.set.delete(name); else this.set.add(name); } else if (force) this.set.add(name); else this.set.delete(name); },
+            contains(name) { return this.set.has(name); },
+        },
+        setAttribute(k, v) { this.attrs[k] = String(v); },
+        getAttribute(k) { return this.attrs[k]; },
+        addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
+        dispatch(type, event = {}) { for (const fn of this.listeners[type] || []) fn(event); },
+        append(...items) { this.children.push(...items.flat().filter(Boolean)); },
+        prepend(...items) { this.children.unshift(...items.flat().filter(Boolean)); },
+        replaceChildren(...items) { this.children = items.flat().filter(Boolean); },
+        querySelector(sel) {
+            if (sel === '[data-notes-view="active"]') return this.children.find(c => c.dataset?.notesView === 'active') || null;
+            if (sel === '[data-notes-view="archived"]') return this.children.find(c => c.dataset?.notesView === 'archived') || null;
+            return null;
+        },
+        querySelectorAll() { return []; },
+        focus() {},
+        showModal() { this.open = true; },
+        close() { this.open = false; this.dispatch('close'); },
+    };
+    return el;
+}
+
+function loadNotebook(initialNotes) {
+    const ids = [
+        'notes-grid', 'notes-labels', 'notes-search', 'notes-search-icon', 'notes-view',
+        'notes-new-text', 'notes-new-list', 'notes-new-markdown',
+        'note-dialog', 'note-form', 'note-title', 'note-text', 'note-code', 'note-preview',
+        'note-body', 'note-items', 'note-when', 'note-date', 'note-time', 'note-repeat',
+        'note-status', 'note-when-remove', 'note-chips', 'note-panel-colors', 'note-panel-priority',
+        'note-panel-labels', 'note-labels', 'note-label-options', 'note-pin', 'note-color-button',
+        'note-priority-button', 'note-label-button', 'note-archive-button', 'note-settings',
+        'note-menu', 'note-to-plain', 'note-to-list', 'note-to-markdown', 'note-toggle-calendar',
+        'note-delete', 'note-edited', 'note-format', 'note-format-tools', 'note-preview-toggle',
+        'note-split-toggle',
+    ];
+    const elements = Object.fromEntries(ids.map(id => [id, node('div')]));
+    const activeBtn = node('button', { dataset: { notesView: 'active' } });
+    const archiveBtn = node('button', { dataset: { notesView: 'archived' } });
+    elements['notes-view'].append(activeBtn, archiveBtn);
+    const composer = node('div', { class: 'note-composer' });
+
+    const toasts = [];
+    const settled = [];
+    let uuid = 0;
+
+    class StubSyncedList {
+        constructor({ onChange }) {
+            this.items = structuredClone(initialNotes);
+            this.onChange = onChange;
+            this.doc = { signedIn: false, online: null, remote: false, status: 'local' };
+        }
+        init() { return this; }
+        get(id) { return this.items.find(item => item.id === id); }
+        upsert(...changed) {
+            for (const item of changed) {
+                item.updatedAt = Date.now();
+                const index = this.items.findIndex(existing => existing.id === item.id);
+                if (index === -1) this.items.push(item);
+                else this.items[index] = item;
+            }
+            this.onChange();
+            return Promise.resolve(true);
+        }
+        remove(id) {
+            this.items = this.items.filter(item => item.id !== id);
+            this.onChange();
+            return Promise.resolve(true);
+        }
+    }
+
+    const sandbox = {
+        console, JSON, Date, Math, Number, String, Array, Map, Set, Object, Promise, structuredClone,
+        setTimeout, clearTimeout,
+        crypto: { randomUUID: () => `id-${++uuid}` },
+        localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+        matchMedia: () => ({ matches: false, addEventListener() {} }),
+        CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+        SyncedList: StubSyncedList,
+        settleSchedule: ids => settled.push(...ids),
+        toast: (lines, opts) => toasts.push({ lines, opts }),
+        hasMarkdown: () => false,
+        renderMarkdown: text => text,
+        el: (tag, props = {}, ...children) => {
+            const n = node(tag, props);
+            for (const [k, v] of Object.entries(props)) {
+                if (k === 'class' || k === 'dataset' || v === undefined || v === null || v === false) continue;
+                if (k.startsWith('on')) n.addEventListener(k.slice(2), v);
+                else n.setAttribute(k, v === true ? '' : v);
+            }
+            n.append(...children);
+            return n;
+        },
+        document: {
+            hidden: false,
+            getElementById: id => elements[id] || null,
+            querySelector: sel => sel === '.note-composer' ? composer : null,
+            querySelectorAll: () => [],
+            createElement: tag => node(tag),
+            addEventListener() {},
+            dispatchEvent() {},
+        },
+        window: {
+            APP_CONFIG: { BACKEND_API_URL: '' },
+            minuetAuth: { user: null },
+            addEventListener() {},
+        },
+    };
+    vm.createContext(sandbox);
+    vm.runInContext(
+        source('calendar-core.js') + source('tasks-core.js') + source('notebook.js') + '\nglobalThis.nb = notebook;',
+        sandbox,
+    );
+    return { notebook: sandbox.nb, elements, activeBtn, archiveBtn, composer, toasts, settled };
+}
+
+const plain = value => JSON.parse(JSON.stringify(value));
+
+test('Notebook separates active and archived views, filters labels/search, and supports Undo toast', () => {
+    const notes = [
+        { id: 'pomodoro-todo', type: 'list', title: 'To-do list', labels: ['pomodoro'], items: [], pinned: false, updatedAt: 10 },
+        { id: 'pomodoro-diary', type: 'text', title: 'Distraction diary', labels: ['pomodoro'], text: '', pinned: false, updatedAt: 10 },
+        { id: 'n1', type: 'plain', title: 'Pinned plan', text: 'Roadmap', labels: ['work'], pinned: true, calendar: true, due: '2030-04-01', updatedAt: 30 },
+        { id: 'n2', type: 'plain', title: 'Old idea', text: 'Archived note', labels: ['ideas'], pinned: false, archived: true, updatedAt: 20 },
+    ];
+    const { notebook, elements, activeBtn, archiveBtn, composer, toasts, settled } = loadNotebook(notes);
+
+    // Active view shows only non-archived notes and shows the composer.
+    assert.deepStrictEqual(plain(notebook.visibleNotes().map(n => n.id)), ['n1', 'pomodoro-todo', 'pomodoro-diary']);
+    assert.equal(composer.hidden, false);
+    assert.equal(activeBtn.getAttribute('aria-pressed'), 'true');
+    assert.equal(archiveBtn.getAttribute('aria-pressed'), 'false');
+
+    // Default notes cannot be archived.
+    notebook.setArchived('pomodoro-todo', true);
+    assert.equal(!!notebook.store.get('pomodoro-todo').archived, false);
+
+    // Archiving a pinned note unpins it, moves it out of active notes, and emits an Undo toast.
+    notebook.setArchived('n1', true);
+    assert.equal(notebook.store.get('n1').archived, true);
+    assert.equal(notebook.store.get('n1').pinned, false);
+    assert.deepStrictEqual(plain(notebook.visibleNotes().map(n => n.id)), ['pomodoro-todo', 'pomodoro-diary']);
+    assert.equal(toasts.length, 1);
+    assert.deepStrictEqual(plain(toasts[0].lines), ['Note archived.']);
+
+    // Switch to Archive view: composer hides, archived notes appear, search filters archived notes.
+    notebook.setView(true);
+    assert.equal(composer.hidden, true);
+    assert.equal(elements['notes-search'].placeholder, 'Search archived notes');
+    assert.deepStrictEqual(plain(notebook.visibleNotes().map(n => n.id)), ['n1', 'n2']);
+
+    elements['notes-search'].value = 'roadmap';
+    assert.deepStrictEqual(plain(notebook.visibleNotes().map(n => n.id)), ['n1']);
+    elements['notes-search'].value = '';
+
+    // Clicking Undo on the archive toast restores both archived=false and pinned=true, and re-settles calendar tasks.
+    toasts[0].opts.action.onClick();
+    assert.equal(!!notebook.store.get('n1').archived, false);
+    assert.equal(notebook.store.get('n1').pinned, true);
+    assert.deepStrictEqual(plain(settled), ['note:n1']);
+    assert.deepStrictEqual(plain(notebook.visibleNotes().map(n => n.id)), ['n2']);
+});
+
+test('Note editor archives, unarchives, and unarchives when pinning an archived note', () => {
+    const notes = [
+        { id: 'pomodoro-todo', type: 'list', title: 'To-do list', labels: ['pomodoro'], items: [], pinned: false, updatedAt: 10 },
+        { id: 'n1', type: 'plain', title: 'Draft', text: 'Hello', labels: [], pinned: true, updatedAt: 20 },
+    ];
+    const { notebook, elements, toasts } = loadNotebook(notes);
+
+    // Default note hides archive button in editor.
+    notebook.open('pomodoro-todo');
+    assert.equal(elements['note-archive-button'].hidden, true);
+    elements['note-dialog'].close();
+
+    // Regular note shows archive button; clicking it saves pending edits, closes dialog, and announces Undo.
+    notebook.open('n1');
+    assert.equal(elements['note-archive-button'].hidden, false);
+    assert.equal(elements['note-archive-button'].getAttribute('aria-pressed'), 'false');
+    notebook.draft.text = 'Hello updated';
+    elements['note-archive-button'].dispatch('click');
+    assert.equal(elements['note-dialog'].open, false);
+    assert.equal(notebook.store.get('n1').archived, true);
+    assert.equal(notebook.store.get('n1').pinned, false);
+    assert.equal(notebook.store.get('n1').text, 'Hello updated');
+    assert.equal(toasts.length, 1);
+
+    // Re-opening the archived note shows Archived chip & Unarchive state; pinning it unarchives it.
+    notebook.open('n1');
+    assert.equal(elements['note-dialog'].dataset.archived, 'true');
+    assert.equal(elements['note-archive-button'].getAttribute('aria-pressed'), 'true');
+    elements['note-pin'].dispatch('click');
+    assert.equal(!!notebook.draft.archived, false);
+    assert.equal(notebook.draft.pinned, true);
+    assert.equal(elements['note-dialog'].dataset.archived, undefined);
+    elements['note-dialog'].close();
+    assert.equal(!!notebook.store.get('n1').archived, false);
+    assert.equal(notebook.store.get('n1').pinned, true);
+});
