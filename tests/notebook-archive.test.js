@@ -21,7 +21,9 @@ function node(tag = 'div', props = {}) {
         children: [],
         listeners: {},
         classList: {
-            set: new Set(),
+            set: new Set((props.class || '').split(/\s+/).filter(Boolean)),
+            add(name) { this.set.add(name); },
+            remove(name) { this.set.delete(name); },
             toggle(name, force) { if (force === undefined) { if (this.set.has(name)) this.set.delete(name); else this.set.add(name); } else if (force) this.set.add(name); else this.set.delete(name); },
             contains(name) { return this.set.has(name); },
         },
@@ -242,4 +244,74 @@ test('Changing labels works via input/change, handles missing labels array, and 
     assert.equal(elements['note-form'].scrollTop, 420);
     elements['note-dialog'].close();
     assert.deepStrictEqual(plain(notebook.store.get('n1').labels), ['travel', 'kerala']);
+});
+
+test('Checklist items can be moved to top and reordered via buttons, keyboard shortcuts, and group reorder', () => {
+    const notes = [
+        {
+            id: 'list-1',
+            type: 'list',
+            title: 'Groceries',
+            labels: [],
+            pinned: false,
+            updatedAt: 20,
+            items: [
+                { id: 'd1', text: 'Done 1', done: true },
+                { id: 'a', text: 'Apples', done: false },
+                { id: 'b', text: 'Bread', done: false },
+                { id: 'c', text: 'Cheese', done: false },
+                { id: 'd2', text: 'Done 2', done: true },
+            ],
+        },
+    ];
+    const { notebook, elements } = loadNotebook(notes);
+    notebook.open('list-1');
+
+    const itemRows = () => elements['note-items'].children.filter(c => c.classList.contains('note-item'));
+    const findChild = (root, predicate) => {
+        if (!root || !root.children) return null;
+        for (const child of root.children) {
+            if (predicate(child)) return child;
+            const nested = findChild(child, predicate);
+            if (nested) return nested;
+        }
+        return null;
+    };
+
+    // First unticked item has drag handle (group > 1) and NO move-to-top button; later unticked items have both.
+    let rows = itemRows();
+    assert.deepStrictEqual(rows.map(r => r.dataset.itemId), ['a', 'b', 'c', 'd1', 'd2']);
+    assert.ok(findChild(rows[0], n => n.classList.contains('note-item-drag')));
+    assert.equal(findChild(rows[0], n => n.classList.contains('note-item-top')), null);
+    const moveCToTop = findChild(rows[2], n => n.classList.contains('note-item-top'));
+    assert.ok(moveCToTop);
+
+    // Click "Move to top" on item 'c': moves to index 0 of draft.items (even ahead of done items).
+    moveCToTop.dispatch('click');
+    assert.deepStrictEqual(plain(notebook.draft.items.map(i => i.id)), ['c', 'a', 'b', 'd1', 'd2']);
+    assert.deepStrictEqual(itemRows().map(r => r.dataset.itemId), ['c', 'a', 'b', 'd1', 'd2']);
+
+    // Alt+ArrowDown on 'c' text input moves it down one position; Alt+ArrowUp moves it back.
+    const cInput = findChild(itemRows()[0], n => n.tag === 'input' && n.getAttribute('type') === 'text');
+    cInput.dispatch('keydown', { key: 'ArrowDown', altKey: true, preventDefault() {} });
+    assert.deepStrictEqual(plain(notebook.draft.items.map(i => i.id)), ['a', 'c', 'b', 'd1', 'd2']);
+    const cHandle = findChild(itemRows()[1], n => n.classList.contains('note-item-drag'));
+    cHandle.dispatch('keydown', { key: 'ArrowDown', preventDefault() {} });
+    assert.deepStrictEqual(plain(notebook.draft.items.map(i => i.id)), ['a', 'b', 'c', 'd1', 'd2']);
+
+    // Alt+Home moves 'c' back to the top.
+    const cInputAfter = findChild(itemRows()[2], n => n.tag === 'input' && n.getAttribute('type') === 'text');
+    cInputAfter.dispatch('keydown', { key: 'Home', altKey: true, preventDefault() {} });
+    assert.deepStrictEqual(plain(notebook.draft.items.map(i => i.id)), ['c', 'a', 'b', 'd1', 'd2']);
+
+    // Moving a ticked item ('d2') to top puts it first among ticked items, keeping unticked items ahead.
+    const d2TopBtn = findChild(itemRows()[4], n => n.classList.contains('note-item-top'));
+    assert.ok(d2TopBtn);
+    d2TopBtn.dispatch('click');
+    assert.deepStrictEqual(plain(notebook.draft.items.map(i => i.id)), ['c', 'a', 'b', 'd2', 'd1']);
+
+    // Reordering a group directly (as drag-and-drop does) persists when closing the dialog.
+    assert.equal(notebook._reorderGroup(false, ['b', 'c', 'a']), true);
+    elements['note-dialog'].close();
+    assert.deepStrictEqual(plain(notebook.store.get('list-1').items.map(i => i.id)), ['b', 'c', 'a', 'd2', 'd1']);
 });
