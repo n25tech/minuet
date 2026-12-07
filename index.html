@@ -19,25 +19,25 @@
   <!-- Not deferred: sets the theme before the page is drawn. -->
   <script src="js/theme.js?v=2"></script>
   <script src="js/config.js?v=2" defer></script>
-  <script src="js/app.js?v=8" defer></script>
+  <script src="js/app.js?v=9" defer></script>
   <script src="js/update.js?v=1" defer></script>
   <script src="js/pomodoro.js?v=3" defer></script>
   <script src="js/signin.js?v=6" defer></script>
   <script src="js/sync.js?v=6" defer></script>
   <script src="js/calendar-core.js?v=3" defer></script>
-  <script src="js/tasks-core.js?v=4" defer></script>
+  <script src="js/tasks-core.js?v=5" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
-  <script src="js/notebook.js?v=14" defer></script>
+  <script src="js/notebook.js?v=15" defer></script>
   <script src="js/todolist.js?v=9" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=7" defer></script>
   <script src="js/settings.js?v=3" defer></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=9">
+  <link rel="stylesheet" href="assets/css/styles.css?v=10">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
   <link rel="stylesheet" href="assets/css/main_page.css?v=15">
-  <link rel="stylesheet" href="assets/css/notebook.css?v=15">
+  <link rel="stylesheet" href="assets/css/notebook.css?v=16">
   <link rel="stylesheet" href="assets/css/calendar.css?v=9">
   <link rel="stylesheet" href="assets/css/settings.css?v=2">
   <script>
@@ -160,6 +160,10 @@
               <span id="notes-search-icon" class="notes-search-icon" aria-hidden="true"></span>
               <input type="search" id="notes-search" placeholder="Search notes" aria-label="Search notes">
             </label>
+            <div id="notes-view" class="segmented notes-view-toggle" role="group" aria-label="Notes view">
+              <button type="button" data-notes-view="active" aria-pressed="true">Notes</button>
+              <button type="button" data-notes-view="archived" aria-pressed="false">Archive</button>
+            </div>
           </div>
           <div class="note-composer">
             <button type="button" id="notes-new-text" class="note-composer-text">Take a note...</button>
@@ -302,6 +306,7 @@
             <button type="button" id="note-color-button" class="icon-button" title="Colour" aria-label="Colour"></button>
             <button type="button" id="note-priority-button" class="icon-button" title="Priority" aria-label="Priority"></button>
             <button type="button" id="note-label-button" class="icon-button" title="Labels" aria-label="Labels"></button>
+            <button type="button" id="note-archive-button" class="icon-button" title="Archive note" aria-label="Archive note"></button>
             <div class="menu-wrap">
               <button type="button" id="note-settings" class="icon-button" title="Note options" aria-label="Note options" aria-haspopup="menu" aria-expanded="false"></button>
               <div id="note-menu" class="menu" role="menu" hidden>

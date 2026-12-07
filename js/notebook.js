@@ -1,7 +1,7 @@
 /*
  * Notes: Keep-style cards. Each note is
  *   { id, type: "plain" | "list" | "markdown", title, text, items: [{ id, text, done, due?, calendar? }],
- *     color, labels: [..], pinned, due?, calendar?, createdAt, updatedAt }
+ *     color, labels: [..], pinned, archived?, due?, calendar?, createdAt, updatedAt }
  * A note is plain text, a checklist or Markdown, and can be switched between them (see noteKind
  * for notes stored as "text", from before Markdown notes were their own kind). A whole note, or a
  * single checklist entry, can be added to the calendar: calendar: true with
@@ -57,6 +57,8 @@ const ICONS = {
 	notes: "M14 2H6c-1.1 0-2 .9-2 2v16c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z",
 	markdown: "M20.56 18H3.44C2.65 18 2 17.37 2 16.59V7.41C2 6.63 2.65 6 3.44 6h17.12c.79 0 1.44.63 1.44 1.41v9.18c0 .78-.65 1.41-1.44 1.41zM6.81 15.19v-3.66l1.92 2.35 1.92-2.35v3.66h1.93V8.81h-1.93l-1.92 2.35-1.92-2.35H4.89v6.38h1.92zM19.69 12h-1.92V8.81h-1.92V12h-1.93l2.89 3.28L19.69 12z",
 	search: "M15.5 14h-.79l-.28-.27A6.47 6.47 0 0 0 16 9.5 6.5 6.5 0 1 0 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z",
+	archive: "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z",
+	unarchive: "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 9.5l5.5 5.5H14v2h-4v-2H6.5L12 9.5zM5.12 5l.81-1h12l.94 1H5.12z",
 };
 
 function icon(name, size = 18) {
@@ -133,7 +135,10 @@ class Notebook {
 		this.grid = document.getElementById("notes-grid");
 		this.labelRow = document.getElementById("notes-labels");
 		this.search = document.getElementById("notes-search");
+		this.viewToggle = document.getElementById("notes-view");
+		this.composer = document.querySelector(".note-composer");
 		this.dialog = document.getElementById("note-dialog");
+		this.archived = false;   // false for active notes, true for archived notes
 		this.label = null;   // label filter, or null for every label
 		this.draft = null;   // the note open in the editor
 		this.unsaved = [];   // { isBusy, flush } for editors holding text not yet in the store (the diary box)
@@ -151,6 +156,12 @@ class Notebook {
 	init() {
 		document.getElementById("notes-search-icon").append(icon("search", 18));
 		this.search.addEventListener("input", () => this.render());
+		if (this.viewToggle) {
+			this.viewToggle.addEventListener("click", event => {
+				const button = event.target.closest("[data-notes-view]");
+				if (button) this.setView(button.dataset.notesView === "archived");
+			});
+		}
 		document.getElementById("notes-new-text").addEventListener("click", () => this.create("plain"));
 		document.getElementById("notes-new-list").append(icon("checklist", 20));
 		document.getElementById("notes-new-list").addEventListener("click", () => this.create("list"));
@@ -219,12 +230,20 @@ class Notebook {
 		if (created.length) this.store.upsert(...created);
 	}
 
-	get labels() {
+	scopedNotes(archived = this.archived) {
+		return this.store.items.filter(note => !!note.archived === archived);
+	}
+
+	labelsOf(notes = this.store.items) {
 		const labels = new Map();
-		for (const note of this.store.items) {
+		for (const note of notes) {
 			for (const label of note.labels || []) if (!labels.has(label.toLowerCase())) labels.set(label.toLowerCase(), label);
 		}
 		return [...labels.values()].sort((a, b) => a.localeCompare(b));
+	}
+
+	get labels() {
+		return this.labelsOf(this.store.items);
 	}
 
 	labelColors(extra) {
@@ -235,9 +254,9 @@ class Notebook {
 		return effectiveNoteColor(note, colors);
 	}
 
-	labelCounts() {
+	labelCounts(notes = this.scopedNotes()) {
 		const counts = new Map();
-		for (const note of this.store.items) {
+		for (const note of notes) {
 			const seen = new Set();
 			for (const label of note.labels || []) {
 				const key = label.toLowerCase();
@@ -249,12 +268,77 @@ class Notebook {
 		return counts;
 	}
 
+	setView(archived) {
+		const next = !!archived;
+		if (this.archived === next) return;
+		this.archived = next;
+		this.render();
+	}
+
 	visibleNotes() {
 		const query = this.search.value.trim();
-		let notes = this.store.items;
+		let notes = this.scopedNotes();
 		if (query) notes = notes.filter(note => noteMatches(note, query));
 		if (this.label) notes = notes.filter(note => (note.labels || []).some(label => label.toLowerCase() === this.label.toLowerCase()));
 		return [...notes].sort((a, b) => (priorityRank(b) - priorityRank(a)) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
+	}
+
+	/* Archive or unarchive one note. Archiving unpins it and takes it off the calendar while archived. */
+	setArchived(id, archived, { announce = true } = {}) {
+		const note = this.store.get(id);
+		if (!note || (archived && isDefaultNote(note))) return;
+		const wasPinned = !!note.pinned;
+		const next = { ...note };
+		if (archived) {
+			next.archived = true;
+			next.pinned = false;
+		} else {
+			delete next.archived;
+		}
+		const saving = this.store.upsert(next);
+		if (!archived) {
+			const taskIds = this.calendarEntries([next]).map(task => task.id);
+			if (taskIds.length) settleSchedule(taskIds);
+		}
+		if (announce) this._announceArchive(id, archived, wasPinned);
+		return saving;
+	}
+
+	_announceArchive(id, archived, wasPinned) {
+		if (typeof toast !== "function") return;
+		toast([archived ? "Note archived." : "Note unarchived."], {
+			action: {
+				label: "Undo",
+				onClick: () => {
+					const current = this.store.get(id);
+					if (!current) return;
+					const restored = { ...current };
+					if (archived) {
+						delete restored.archived;
+						if (wasPinned) restored.pinned = true;
+					} else {
+						restored.archived = true;
+						restored.pinned = false;
+					}
+					this.store.upsert(restored);
+					if (this.draft && this.draft.id === id) {
+						if (restored.archived) {
+							this.draft.archived = true;
+							this.draft.pinned = false;
+						} else {
+							delete this.draft.archived;
+							if (wasPinned) this.draft.pinned = true;
+						}
+						this.lastSaved = JSON.stringify(this._normalized(this.draft));
+						this._renderDraft();
+					}
+					if (archived) {
+						const taskIds = this.calendarEntries([restored]).map(task => task.id);
+						if (taskIds.length) settleSchedule(taskIds);
+					}
+				},
+			},
+		});
 	}
 
 	/* Tick or untick one entry of a checklist note. */
@@ -276,10 +360,27 @@ class Notebook {
 		// The Pomodoro page's to-do list and diary, and the calendar's entries, are drawn from the notes.
 		document.dispatchEvent(new CustomEvent("minuet:notes"));
 		if (!this.grid) return;
+		const archivedCount = this.scopedNotes(true).length;
+		if (this.viewToggle) {
+			const activeBtn = this.viewToggle.querySelector('[data-notes-view="active"]');
+			const archiveBtn = this.viewToggle.querySelector('[data-notes-view="archived"]');
+			if (activeBtn) activeBtn.setAttribute("aria-pressed", String(!this.archived));
+			if (archiveBtn) {
+				archiveBtn.setAttribute("aria-pressed", String(this.archived));
+				archiveBtn.replaceChildren(icon("archive", 16), "Archive",
+					archivedCount ? el("span", { class: "chip-count" }, String(archivedCount)) : null);
+			}
+		}
+		if (this.composer) this.composer.hidden = this.archived;
+		const searchPlaceholder = this.archived ? "Search archived notes" : "Search notes";
+		this.search.placeholder = searchPlaceholder;
+		this.search.setAttribute("aria-label", searchPlaceholder);
+
 		const searching = !!this.search.value.trim();
-		const labels = this.labels;
+		const scoped = this.scopedNotes();
+		const labels = this.labelsOf(scoped);
 		const colors = this.labelColors();
-		const counts = this.labelCounts();
+		const counts = this.labelCounts(scoped);
 		if (this.label && !labels.some(label => label.toLowerCase() === this.label.toLowerCase())) this.label = null;
 		this.labelRow.replaceChildren(...(labels.length ? [null, ...labels] : []).map(label => {
 			if (label === null) {
@@ -288,7 +389,7 @@ class Notebook {
 					class: "chip label-chip",
 					"aria-pressed": String(this.label === null),
 					onclick: () => { this.label = null; this.render(); },
-				}, "All labels", el("span", { class: "chip-count" }, String(this.store.items.length)));
+				}, "All labels", el("span", { class: "chip-count" }, String(scoped.length)));
 			}
 			const key = label.toLowerCase();
 			const color = colors.get(key) || "default";
@@ -304,10 +405,14 @@ class Notebook {
 
 		const notes = this.visibleNotes();
 		if (!notes.length) {
-			let message = "Notes you add appear here.";
-			if (searching) message = "No notes match your search.";
-			else if (this.label) message = `No notes labelled “${this.label}”.`;
+			let message = this.archived ? "Archived notes appear here." : "Notes you add appear here.";
+			if (searching) message = this.archived ? "No archived notes match your search." : "No notes match your search.";
+			else if (this.label) message = `No ${this.archived ? "archived " : ""}notes labelled “${this.label}”.`;
 			this.grid.replaceChildren(el("p", { class: "empty-state" }, message));
+			return;
+		}
+		if (this.archived) {
+			this.grid.replaceChildren(el("div", { class: "notes-grid" }, notes.map(note => this._card(note, colors))));
 			return;
 		}
 		const pinned = notes.filter(note => note.pinned);
@@ -344,20 +449,34 @@ class Notebook {
 		const prio = normalizePriority(note.priority);
 		const card = el("article", {
 			class: "note-card",
-			dataset: { color: effectiveNoteColor(note, colors), ...(prio ? { priority: prio } : {}) },
+			dataset: { color: effectiveNoteColor(note, colors), ...(prio ? { priority: prio } : {}), ...(note.archived ? { archived: "true" } : {}) },
 			tabIndex: 0,
 			onclick: open,
 			onkeydown: event => { if (event.key === "Enter" && event.target === card) open(); },
 		});
-		const pinLabel = note.pinned ? "Unpin note" : "Pin note";
-		card.append(el("button", {
-			type: "button",
-			class: "note-pin",
-			"aria-pressed": String(!!note.pinned),
-			title: pinLabel,
-			"aria-label": pinLabel,
-			onclick: event => { event.stopPropagation(); this.store.upsert({ ...note, pinned: !note.pinned }); },
-		}, icon("pin")));
+		const actions = [];
+		if (!isDefaultNote(note)) {
+			const archiveLabel = note.archived ? "Unarchive note" : "Archive note";
+			actions.push(el("button", {
+				type: "button",
+				class: "note-action note-archive",
+				title: archiveLabel,
+				"aria-label": archiveLabel,
+				onclick: event => { event.stopPropagation(); this.setArchived(note.id, !note.archived); },
+			}, icon(note.archived ? "unarchive" : "archive")));
+		}
+		if (!note.archived) {
+			const pinLabel = note.pinned ? "Unpin note" : "Pin note";
+			actions.push(el("button", {
+				type: "button",
+				class: "note-pin",
+				"aria-pressed": String(!!note.pinned),
+				title: pinLabel,
+				"aria-label": pinLabel,
+				onclick: event => { event.stopPropagation(); this.store.upsert({ ...note, pinned: !note.pinned }); },
+			}, icon("pin")));
+		}
+		if (actions.length) card.append(el("div", { class: "note-card-actions" }, actions));
 		if (note.title) card.append(el("h4", { class: "note-card-title" }, note.title));
 		const kind = noteKind(note);
 		if (kind === "list") {
@@ -458,6 +577,8 @@ class Notebook {
 		this.dialog.dataset.color = effectiveNoteColor(draft, colors);
 		if (prio) this.dialog.dataset.priority = prio;
 		else delete this.dialog.dataset.priority;
+		if (draft.archived) this.dialog.dataset.archived = "true";
+		else delete this.dialog.dataset.archived;
 		this.dialog.dataset.kind = draft.type;
 		const previewing = isMarkdown && this.previewing;
 		const writing = !isList && !previewing;
@@ -499,6 +620,7 @@ class Notebook {
 		this._part("repeat").value = (draft.repeat && draft.repeat.freq) || "";
 		this._part("status").value = draft.status === "committed" ? "committed" : "";
 		const draftChips = [];
+		if (draft.archived) draftChips.push(el("span", { class: "chip small archived-chip" }, icon("archive", 12), "Archived"));
 		const draftPrio = this._priorityChip(prio);
 		if (draftPrio) draftChips.push(draftPrio);
 		draftChips.push(...draft.labels.map(label => this._labelChip(label, colors)));
@@ -521,6 +643,16 @@ class Notebook {
 			button.replaceChildren(icon(KIND_ICONS[kind]), KIND_LABELS[kind]);
 		}
 		this._part("toggle-calendar").replaceChildren(icon("calendar"), draft.calendar ? "Remove note from calendar" : "Add note to calendar");
+		const archiveButton = this._part("archive-button");
+		if (archiveButton) {
+			const archived = !!draft.archived;
+			const archiveLabel = archived ? "Unarchive note" : "Archive note";
+			archiveButton.hidden = this.draftIsNew || fixed;
+			archiveButton.title = archiveLabel;
+			archiveButton.setAttribute("aria-label", archiveLabel);
+			archiveButton.setAttribute("aria-pressed", String(archived));
+			archiveButton.replaceChildren(icon(archived ? "unarchive" : "archive", 20));
+		}
 		this._part("delete").hidden = this.draftIsNew || fixed;
 		document.querySelectorAll("#note-panel-colors button").forEach(button => {
 			button.setAttribute("aria-pressed", String(button.dataset.color === draft.color));
@@ -760,6 +892,7 @@ class Notebook {
 		});
 		this._part("pin").addEventListener("click", () => {
 			this.draft.pinned = !this.draft.pinned;
+			if (this.draft.pinned) delete this.draft.archived;
 			this._renderDraft();
 		});
 		const updateDue = () => { this.draft.due = composeDue(this._part("date").value, this._part("time").value); };
@@ -784,6 +917,8 @@ class Notebook {
 		this._part("color-button").addEventListener("click", () => togglePanel("panel-colors"));
 		this._part("priority-button").addEventListener("click", () => togglePanel("panel-priority"));
 		this._part("label-button").addEventListener("click", () => togglePanel("panel-labels"));
+		const archiveButton = this._part("archive-button");
+		if (archiveButton) archiveButton.addEventListener("click", () => this._toggleArchiveDraft());
 		const menu = this._part("menu");
 		const setMenu = open => {
 			menu.hidden = !open;
@@ -912,7 +1047,31 @@ class Notebook {
 		const prio = normalizePriority(note.priority);
 		if (prio) note.priority = prio;
 		else delete note.priority;
+		if (note.archived && !isDefaultNote(note)) {
+			note.archived = true;
+			note.pinned = false;
+		} else {
+			delete note.archived;
+		}
 		return note;
+	}
+
+	_toggleArchiveDraft() {
+		if (!this.draft || isDefaultNote(this.draft)) return;
+		const id = this.draft.id;
+		const wasPinned = !!this.draft.pinned;
+		if (!this.draft.archived) {
+			this.draft.archived = true;
+			this.draft.pinned = false;
+			this.dialog.close();
+			const saved = this.store.get(id);
+			if (saved && saved.archived) this._announceArchive(id, true, wasPinned);
+			return;
+		}
+		delete this.draft.archived;
+		this._renderDraft();
+		this._autosave();
+		this._announceArchive(id, false, false);
 	}
 
 	_scheduleAutosave() {
@@ -933,6 +1092,8 @@ class Notebook {
 		const saving = this.store.upsert(note);   // a copy: the store keeps what it's given
 		this.lastSaved = json;
 		this.draftIsNew = false;   // it exists now, so emptying it and closing deletes it
+		const archiveButton = this._part("archive-button");
+		if (archiveButton) archiveButton.hidden = isDefaultNote(draft);
 		this._part("delete").hidden = isDefaultNote(draft);
 		const edited = this._part("edited");
 		if (!this.store.doc.remote) {

@@ -26,8 +26,8 @@ function el(tag, props = {}, ...children) {
     return node;
 }
 
-/* Brief messages about something the app did on its own (e.g. moving a task). */
-function toast(lines) {
+/* Brief messages about something the app did on its own (e.g. moving a task, archiving a note). */
+function toast(lines, { action } = {}) {
     if (!lines.length) return;
     let box = document.getElementById("toasts");
     if (!box) {
@@ -36,6 +36,11 @@ function toast(lines) {
     }
     const note = el("div", { class: "toast" },
         el("div", {}, lines.map(line => el("p", {}, line))),
+        action ? el("button", {
+            type: "button",
+            class: "toast-action quiet",
+            onclick: () => { note.remove(); action.onClick(); },
+        }, action.label) : null,
         el("button", { type: "button", class: "icon-button", "aria-label": "Dismiss", onclick: () => note.remove() }, "×"));
     box.append(note);
     setTimeout(() => note.remove(), 12000);

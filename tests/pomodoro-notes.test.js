@@ -45,7 +45,7 @@ function load(notes, saved = {}) {
     vm.createContext(sandbox);
     vm.runInContext(source('calendar-core.js') + source('tasks-core.js')
         + '\nconst notebook = { store: globalThis.__store, defaultNote: id => globalThis.__store.get(id) || newDefaultNote(id) };\n'
-        + source('todolist.js') + '\nglobalThis.api = { todoList, pomodoroNotes, labelColorMap, effectiveNoteColor, normalizePriority, priorityRank };', Object.assign(sandbox, { __store: store }));
+        + source('todolist.js') + '\nglobalThis.api = { todoList, pomodoroNotes, noteTasks, labelColorMap, effectiveNoteColor, normalizePriority, priorityRank };', Object.assign(sandbox, { __store: store }));
     return { ...sandbox.api, store, elements, local, settled };
 }
 
@@ -155,4 +155,23 @@ test('ticking off the to-do being worked on clears it', async () => {
     await p.todoList.toggleComplete('w1');
     assert.equal(p.store.get('work').current, null);
     assert.equal(p.store.get('work').items[0].done, true);
+});
+
+test('archived notes are excluded from pomodoroNotes and calendar noteTasks', () => {
+    const notes = [
+        todo([entry('t1', { calendar: true, due: '2030-03-12' })]),
+        diary,
+        { id: 'active-list', type: 'list', title: 'Active', labels: ['pomodoro'], items: [entry('a1', { calendar: true, due: '2030-03-12' })] },
+        { id: 'archived-list', type: 'list', title: 'Old list', labels: ['pomodoro'], archived: true, items: [entry('x1', { calendar: true, due: '2030-03-12' })] },
+        { id: 'archived-diary', type: 'text', title: 'Old diary', labels: ['pomodoro'], archived: true, text: 'done', calendar: true, due: '2030-03-12T10:00' },
+        { id: 'active-note', type: 'plain', title: 'Reminder', text: 'call', calendar: true, due: '2030-03-12T11:00' },
+    ];
+    const { pomodoroNotes, noteTasks } = load([]);
+    assert.deepStrictEqual(plain(pomodoroNotes(notes, 'list').map(n => n.id)), ['pomodoro-todo', 'active-list']);
+    assert.deepStrictEqual(plain(pomodoroNotes(notes, 'text').map(n => n.id)), ['pomodoro-diary']);
+    assert.deepStrictEqual(plain(noteTasks(notes).map(t => t.id)), [
+        'item:pomodoro-todo:t1',
+        'item:active-list:a1',
+        'note:active-note',
+    ]);
 });

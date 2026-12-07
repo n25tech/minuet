@@ -291,6 +291,12 @@ textarea {
   color: var(--toast-text);
 }
 
+.toast-action {
+  align-self: center;
+  flex: none;
+  font-weight: 600;
+}
+
 .toast button:hover {
   background-color: color-mix(in srgb, var(--toast-text) 15%, transparent);
 }

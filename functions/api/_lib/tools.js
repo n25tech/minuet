@@ -132,6 +132,7 @@ const noteView = note => ({
     color: note.color || 'default',
     priority: normalizePriority(note.priority) || 'none',
     pinned_to_home: !!note.pinned,
+    archived: !!note.archived,
     ...taskFields(note),
     ...(note.calendar && note.due ? { task_id: `note:${note.id}` } : {}),
 });
@@ -208,6 +209,7 @@ export const TOOLS = [
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         async run(ctx) {
             const { notes, events } = await loadWorkspace(ctx.db, ctx.userId);
+            const activeNotes = notes.filter(note => !note.archived);
             const now = parseLocal(ctx.now);
             return {
                 now: ctx.now,
@@ -223,8 +225,13 @@ export const TOOLS = [
                     'Tasks are calendar events, calendar tasks (type: "task"), notes with a due date, or checklist entries (to-dos) with a due date.',
                     'Calendar tasks track completion (per occurrence when repeating); uncompleted tasks roll forward to today (for repeating tasks, only the current cycle rolls forward).',
                 ],
-                counts: { notes: notes.length, events: events.length, open_todos: (notes.find(note => note.id === TODO_NOTE_ID).items || []).filter(item => !item.done).length },
-                labels: [...new Set(notes.flatMap(note => note.labels || []))].sort(),
+                counts: {
+                    notes: activeNotes.length,
+                    archived_notes: notes.length - activeNotes.length,
+                    events: events.length,
+                    open_todos: (notes.find(note => note.id === TODO_NOTE_ID).items || []).filter(item => !item.done).length,
+                },
+                labels: [...new Set(activeNotes.flatMap(note => note.labels || []))].sort(),
             };
         },
     },
@@ -319,17 +326,24 @@ export const TOOLS = [
         name: 'list_notes',
         title: 'List notes',
         scope: 'read',
-        description: 'The user\'s notes, in brief. Optionally filter by words they contain or by label. Use get_note for the full text or entries.',
+        description: 'The user\'s notes, in brief. Returns active notes by default; pass archived: true for archived notes. Optionally filter by words they contain or by label. Use get_note for the full text or entries.',
         inputSchema: {
             type: 'object',
-            properties: { query: { type: 'string' }, label: { type: 'string' } },
+            properties: {
+                query: { type: 'string' },
+                label: { type: 'string' },
+                archived: { type: 'boolean', description: 'false (default): active notes only. true: archived notes only.' },
+            },
             additionalProperties: false,
         },
         async run(ctx, args) {
+            if (args.archived !== undefined && typeof args.archived !== 'boolean') throw new ToolError('“archived” must be true or false.');
+            const wantArchived = args.archived === true;
             const words = (text(args, 'query') || '').toLowerCase().split(/\s+/).filter(Boolean);
             const label = (text(args, 'label') || '').toLowerCase();
             const { notes } = await loadWorkspace(ctx.db, ctx.userId);
             const matches = note => {
+                if (!!note.archived !== wantArchived) return false;
                 const haystack = [note.title, note.text, ...(note.items || []).map(item => item.text), ...(note.labels || [])].join('\n').toLowerCase();
                 return words.every(word => haystack.includes(word)) && (!label || (note.labels || []).some(l => l.toLowerCase() === label));
             };
@@ -344,6 +358,7 @@ export const TOOLS = [
                     labels: note.labels || [],
                     priority: normalizePriority(note.priority) || 'none',
                     pinned_to_home: !!note.pinned,
+                    archived: !!note.archived,
                     ...taskFields(note),
                 })),
             };
@@ -563,7 +578,7 @@ export const TOOLS = [
                 const note = findChecklist(draft, noteId);
                 const next = { ...note, items: [...(note.items || []), item] };
                 replaceNote(draft, next);
-                return { summary: `Added to-do “${item.text}”` + (note.id === TODO_NOTE_ID ? '' : ` to “${note.title || 'a checklist'}”`), taskIds: [`item:${note.id}:${item.id}`], result: { note_id: note.id, id: item.id } };
+                return { summary: `Added to-do “${item.text}”` + (note.id === TODO_NOTE_ID ? '' : ` to “${note.title || 'a checklist'}”`), taskIds: !note.archived && item.calendar ? [`item:${note.id}:${item.id}`] : [], result: { note_id: note.id, id: item.id } };
             }).then(outcome => withLatest(ctx, outcome, ws => ({ todo: viewOrGone(entryOf(ws, outcome.result.note_id, item.id), entry => entryView({ id: outcome.result.note_id }, entry)) })));
         },
     },
@@ -604,7 +619,7 @@ export const TOOLS = [
                 const nextNote = { ...note, items: note.items.map(existing => existing.id === id ? next : existing) };
                 if (next.done && note.current === id) nextNote.current = null;
                 replaceNote(draft, nextNote);
-                return { summary: `Changed to-do “${next.text}”`, taskIds: next.calendar ? [`item:${note.id}:${id}`] : [], result: { note_id: note.id, id } };
+                return { summary: `Changed to-do “${next.text}”`, taskIds: !note.archived && next.calendar ? [`item:${note.id}:${id}`] : [], result: { note_id: note.id, id } };
             }).then(outcome => withLatest(ctx, outcome, ws => ({ todo: viewOrGone(entryOf(ws, outcome.result.note_id, id), entry => entryView({ id: outcome.result.note_id }, entry)) })));
         },
     },
@@ -665,7 +680,7 @@ export const TOOLS = [
         title: 'Update note',
         scope: 'suggest',
         idempotent: true,
-        description: 'Change a note\'s title, text, labels, colour, priority, pin, or its place on the calendar. Only the fields you pass change. Use the to-do tools for checklist entries.',
+        description: 'Change a note\'s title, text, labels, colour, priority, pin, archive state, or its place on the calendar. Only the fields you pass change. Use the to-do tools for checklist entries.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -676,6 +691,7 @@ export const TOOLS = [
                 color: { type: 'string', enum: NOTE_COLORS },
                 priority: { type: 'string', enum: PRIORITIES },
                 pinned_to_home: { type: 'boolean' },
+                archived: { type: 'boolean', description: 'true: archive the note (unpins it and hides it from active notes and the calendar). false: unarchive it. The to-do list and distraction diary can\'t be archived.' },
                 ...TASK_PROPERTIES,
             },
             required: ['id'],
@@ -689,6 +705,8 @@ export const TOOLS = [
             const priority = choice(args, 'priority', PRIORITIES);
             const newLabels = labels(args);
             if (args.pinned_to_home !== undefined && typeof args.pinned_to_home !== 'boolean') throw new ToolError('“pinned_to_home” must be true or false.');
+            if (args.archived !== undefined && typeof args.archived !== 'boolean') throw new ToolError('“archived” must be true or false.');
+            if (args.archived === true && args.pinned_to_home === true) throw new ToolError('A note can\'t be both pinned and archived.');
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 const note = findNote(draft, id);
                 const next = { ...note };
@@ -703,10 +721,27 @@ export const TOOLS = [
                     else next.priority = priority;
                 }
                 if (newLabels) next.labels = newLabels;
-                if (args.pinned_to_home !== undefined) next.pinned = args.pinned_to_home;
+                if (args.archived === true) {
+                    if (isDefaultNote(note)) throw new ToolError('The to-do list and the distraction diary can\'t be archived.');
+                    next.archived = true;
+                    next.pinned = false;
+                } else if (args.archived === false) {
+                    delete next.archived;
+                }
+                if (args.pinned_to_home !== undefined) {
+                    next.pinned = args.pinned_to_home;
+                    if (args.pinned_to_home === true) delete next.archived;
+                }
                 applyTaskArgs(ctx, next, args);
                 replaceNote(draft, next);
-                return { summary: `Changed note “${noteHeading(next)}”`, taskIds: next.calendar ? [`note:${id}`] : [], result: { id } };
+                const archiveOnly = args.archived !== undefined && title === undefined && body === undefined && color === undefined
+                    && priority === undefined && newLabels === undefined && args.pinned_to_home === undefined
+                    && args.due === undefined && args.repeat === undefined && args.status === undefined;
+                const summary = archiveOnly
+                    ? `${args.archived ? 'Archived' : 'Unarchived'} note “${noteHeading(next)}”`
+                    : `Changed note “${noteHeading(next)}”`;
+                const taskIds = next.archived ? [] : (note.archived ? taskIdsOf(next) : (next.calendar ? [`note:${id}`] : []));
+                return { summary, taskIds, result: { id } };
             }).then(outcome => withLatest(ctx, outcome, ws => ({ note: viewOrGone(ws.notes.find(n => n.id === id), noteView) })));
         },
     },

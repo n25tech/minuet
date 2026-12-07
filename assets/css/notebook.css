@@ -17,13 +17,27 @@
   display: flex;
   align-items: center;
   gap: 0.5rem;
-  width: min(36rem, 100%);
+  flex: 0 1 24rem;
+  min-width: min(15rem, 100%);
+  width: min(24rem, 100%);
   padding: 0.15rem 0.9rem;
   border: 1px solid var(--border-soft);
   border-radius: 999px;
   background-color: var(--surface);
   box-shadow: inset 4px 4px 9px var(--shadow-dark), inset -4px -4px 9px var(--shadow-light);
   cursor: text;
+}
+
+.notes-view-toggle {
+  flex: none;
+}
+
+.notes-view-toggle button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.38rem 0.85rem;
+  font-size: 0.9rem;
 }
 
 .notes-search-wrap:focus-within {
@@ -260,6 +274,10 @@ button.icon-button:has(.icon) {
   margin: 0 1.8rem 0.4rem 0;
   font-size: 1rem;
   overflow-wrap: anywhere;
+}
+
+.note-card:has(.note-archive):has(.note-pin) .note-card-title {
+  margin-right: 3.6rem;
 }
 
 .note-card-text {
@@ -535,23 +553,32 @@ button.icon-button:has(.icon) {
   margin-right: 0.25rem;
 }
 
-/* Pin: filled when the note is on the home; on cards it appears on hover/focus when off. */
+/* Card corner actions (archive & pin): appear on hover/focus; pin stays visible when on. */
+.note-card-actions {
+  position: absolute;
+  top: 0.3rem;
+  right: 0.3rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.1rem;
+}
+
 .note-pin,
+.note-action,
 .note-pin-toggle {
   color: var(--text-muted);
   opacity: 0.55;
 }
 
 .note-pin[aria-pressed="true"],
-.note-pin-toggle[aria-pressed="true"] {
+.note-pin-toggle[aria-pressed="true"],
+#note-archive-button[aria-pressed="true"] {
   color: var(--text-main);
   opacity: 1;
 }
 
-.note-pin {
-  position: absolute;
-  top: 0.3rem;
-  right: 0.3rem;
+.note-pin,
+.note-action {
   display: inline-flex;
   padding: 0.3rem;
   border: none;
@@ -559,18 +586,36 @@ button.icon-button:has(.icon) {
   background: transparent;
 }
 
-.note-pin[aria-pressed="false"] {
+.note-pin[aria-pressed="false"],
+.note-action {
   opacity: 0;
 }
 
 .note-card:hover .note-pin,
 .note-card:focus-within .note-pin,
-.note-pin:focus-visible {
+.note-pin:focus-visible,
+.note-card:hover .note-action,
+.note-card:focus-within .note-action,
+.note-action:focus-visible {
   opacity: 1;
 }
 
+.note-action:hover,
+.note-pin:hover {
+  color: var(--text-main);
+  background-color: var(--overlay-soft);
+}
+
+.archived-chip {
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
 @media (hover: none) {
-  .note-pin[aria-pressed="false"] {
+  .note-pin[aria-pressed="false"],
+  .note-action {
     opacity: 0.45;
   }
 }
