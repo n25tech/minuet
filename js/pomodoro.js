@@ -103,10 +103,16 @@ class PomodoroTimer {
 		return true;
 	}
 
+	emitStatus() {
+		if (typeof document !== 'undefined' && typeof document.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+			document.dispatchEvent(new CustomEvent('minuet:pomodoro', { detail: { status: this.status } }));
+		}
+	}
+
 	endPomodoro() {
 		console.log('pomodoro ended:', this.stateObject);
-		alert('Pomodoro ended!');
 		this.reset();
+		alert('Pomodoro ended!');
 	}
 
 	runTimer() {
@@ -156,6 +162,7 @@ class PomodoroTimer {
 		this.saveState();
 		this.updateUI();
 		this.runTimer();
+		this.emitStatus();
 		console.log('started pomodoro:', this.stateObject);
 	}
 
@@ -168,6 +175,7 @@ class PomodoroTimer {
 		this.status = 'paused';
 		this.saveState();
 		this.updateUI();
+		this.emitStatus();
 		console.log('paused pomodoro:', this.stateObject);
 	}
 
@@ -180,6 +188,7 @@ class PomodoroTimer {
 		this.status = 'running';
 		this.saveState();
 		this.updateUI();
+		this.emitStatus();
 		console.log('resumed pomodoro:', this.stateObject);
 	}
 
@@ -197,6 +206,7 @@ class PomodoroTimer {
 		}
 		this.status = 'new';
 		this.updateUI();
+		this.emitStatus();
 		console.log('reset pomodoro:', this.stateObject);
 	}
 
