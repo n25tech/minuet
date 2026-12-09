@@ -152,11 +152,16 @@
 
 .center-top-column {
   display: flex;
-  justify-content: center;
+  flex-direction: column;
+  align-items: center;
+  gap: 1.25rem;
+  min-width: 0;
 }
 
 .pomodoro-card {
   text-align: center;
+  width: 100%;
+  max-width: 24rem;
   min-width: 16rem;
   padding: 1.5rem 2rem 1.75rem;
   border-radius: 24px;
@@ -214,6 +219,243 @@
   width: 100%;
   max-width: 20rem;
   text-overflow: ellipsis;
+}
+
+/* ---------- Ambient noise mixer (under the Pomodoro card) ---------- */
+.ambient-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.85rem;
+  width: 100%;
+  max-width: 24rem;
+  padding: 1.25rem 1.4rem 1.35rem;
+  border-radius: 24px;
+}
+
+.ambient-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.ambient-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ambient-clear-btn {
+  padding: 0.25rem 0.5rem;
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.ambient-play-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.38rem 0.9rem;
+  border: none;
+  border-radius: 10px;
+  background-color: var(--surface);
+  box-shadow: var(--raised-small);
+  font-size: 0.88rem;
+  font-weight: 600;
+}
+
+.ambient-play-btn:hover {
+  background-color: var(--surface);
+  color: var(--btn-primary-strong);
+}
+
+.ambient-play-btn.primary {
+  background-color: var(--btn-primary-strong);
+  color: var(--btn-text);
+}
+
+.ambient-play-btn.primary:hover {
+  background-color: var(--btn-primary-strong);
+  color: var(--btn-text);
+  filter: brightness(0.94);
+}
+
+.ambient-play-btn:active {
+  box-shadow: var(--pressed);
+}
+
+.ambient-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.ambient-master {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1;
+  min-width: 8rem;
+}
+
+.ambient-mute-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.25rem;
+  border-radius: 8px;
+  color: var(--text-main);
+}
+
+.ambient-mute-btn[aria-pressed="true"] {
+  color: var(--text-muted);
+}
+
+.ambient-follow {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.ambient-presets {
+  gap: 0.45rem;
+}
+
+.ambient-preset {
+  border: none;
+  padding: 0.22rem 0.65rem;
+  background-color: var(--surface);
+  box-shadow: var(--raised-small);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  transition: box-shadow 0.14s ease, color 0.14s ease;
+}
+
+.ambient-preset:hover {
+  background-color: var(--surface);
+  color: var(--text-main);
+}
+
+.ambient-preset[aria-pressed="true"] {
+  border: none;
+  background-color: var(--surface);
+  box-shadow: var(--pressed);
+  color: var(--btn-primary-strong);
+  font-weight: 600;
+}
+
+.ambient-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+}
+
+.ambient-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.6rem 0.5rem 0.65rem;
+  border-radius: 14px;
+  background-color: var(--surface);
+  box-shadow: var(--raised-small);
+  transition: box-shadow 0.16s ease;
+}
+
+.ambient-tile[data-active="true"] {
+  box-shadow: var(--pressed);
+}
+
+.ambient-tile[data-playing="true"] {
+  box-shadow: var(--pressed), inset 0 0 0 1.5px color-mix(in srgb, var(--btn-primary-strong) 45%, transparent);
+}
+
+.ambient-tile-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.3rem;
+  width: 100%;
+  padding: 0.1rem 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.15;
+}
+
+.ambient-tile-btn:hover {
+  background: transparent;
+  color: var(--text-main);
+}
+
+.ambient-tile[data-active="true"] .ambient-tile-btn {
+  color: var(--btn-primary-strong);
+  font-weight: 600;
+}
+
+.ambient-tile-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+/* Soft-surface range sliders */
+.ambient-range {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 100%;
+  height: 6px;
+  margin: 0;
+  border-radius: 999px;
+  background-color: var(--surface);
+  box-shadow: var(--pressed);
+  cursor: pointer;
+}
+
+.ambient-range::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: none;
+  background-color: var(--text-muted);
+  box-shadow: var(--raised-small);
+  transition: background-color 0.14s ease, transform 0.1s ease;
+}
+
+.ambient-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: none;
+  background-color: var(--text-muted);
+  box-shadow: var(--raised-small);
+  transition: background-color 0.14s ease, transform 0.1s ease;
+}
+
+.ambient-master-range::-webkit-slider-thumb,
+.ambient-tile[data-active="true"] .ambient-tile-range::-webkit-slider-thumb {
+  background-color: var(--btn-primary-strong);
+}
+
+.ambient-master-range::-moz-range-thumb,
+.ambient-tile[data-active="true"] .ambient-tile-range::-moz-range-thumb {
+  background-color: var(--btn-primary-strong);
+}
+
+.ambient-range:hover::-webkit-slider-thumb {
+  transform: scale(1.12);
+}
+
+.ambient-range:hover::-moz-range-thumb {
+  transform: scale(1.12);
 }
 
 /* The to-do picked as "Working on". */
@@ -526,6 +768,14 @@ button.todo-due:hover {
   .pomodoro-card {
     min-width: 0;
     padding: 1.25rem 1rem;
+  }
+
+  .ambient-card {
+    padding: 1rem;
+  }
+
+  .ambient-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 

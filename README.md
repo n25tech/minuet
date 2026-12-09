@@ -5,7 +5,9 @@ A productivity app: pomodoro timer, Keep-style notes and a calendar.
 
 ### Features:
 
-* **Pomodoro** (`#/pomodoro`) - pomodoro timer, to-do list and distraction diary.
+* **Pomodoro** (`#/pomodoro`) - pomodoro timer, ambient sound mixer, to-do list and distraction diary.
+  Mix rain, thunder, wind, waves, fire, murmur, and white/pink/brown noise (or pick a preset), with an optional
+  "Play with timer" toggle that starts and pauses sounds alongside your Pomodoro session.
   Tick "Add to calendar" on a new to-do to give it a date and (optionally) a time.
   The to-do list and the diary are two default notes labelled `pomodoro`, so they can also be opened under Notes.
   Label any other note `pomodoro` to use it here too: checklists can be picked above the to-do list (and their
@@ -53,9 +55,6 @@ Tokens are stored hashed, can expire, and can be revoked at any time.
 
 The scheduling rules live in `js/calendar-core.js` and `js/tasks-core.js`. `npm run build` copies them into
 `functions/api/_lib/core.js` for the server; that generated file is committed, and a test fails if it is stale.
-
-### Future Ideas:
-* White noise machine
 
 ### Run Locally:
 `npm install && npm run dev` - serves the app and API at http://localhost:3000
