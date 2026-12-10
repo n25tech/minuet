@@ -29,6 +29,7 @@ function node(tag = 'div', props = {}) {
         },
         setAttribute(k, v) { this.attrs[k] = String(v); },
         getAttribute(k) { return this.attrs[k]; },
+        removeAttribute(k) { delete this.attrs[k]; },
         addEventListener(type, fn) { (this.listeners[type] ||= []).push(fn); },
         dispatch(type, event = {}) { for (const fn of this.listeners[type] || []) fn(event); },
         append(...items) { this.children.push(...items.flat().filter(Boolean)); },
@@ -40,6 +41,7 @@ function node(tag = 'div', props = {}) {
             return null;
         },
         querySelectorAll() { return []; },
+        setSelectionRange(start, end) { this.selectionStart = start; this.selectionEnd = end; },
         focus() {},
         showModal() { this.open = true; },
         close() { this.open = false; this.dispatch('close'); },
@@ -54,7 +56,7 @@ function loadNotebook(initialNotes) {
         'note-dialog', 'note-form', 'note-title', 'note-text', 'note-code', 'note-preview',
         'note-body', 'note-items', 'note-when', 'note-date', 'note-time', 'note-repeat',
         'note-status', 'note-when-remove', 'note-chips', 'note-panel-colors', 'note-panel-priority',
-        'note-panel-labels', 'note-labels', 'note-label-options', 'note-pin', 'note-color-button',
+        'note-panel-labels', 'note-labels', 'note-label-menu', 'note-pin', 'note-color-button',
         'note-priority-button', 'note-label-button', 'note-archive-button', 'note-settings',
         'note-menu', 'note-to-plain', 'note-to-list', 'note-to-markdown', 'note-toggle-calendar',
         'note-delete', 'note-edited', 'note-format', 'note-format-tools', 'note-preview-toggle',
@@ -314,4 +316,167 @@ test('Checklist items can be moved to top and reordered via buttons, keyboard sh
     assert.equal(notebook._reorderGroup(false, ['b', 'c', 'a']), true);
     elements['note-dialog'].close();
     assert.deepStrictEqual(plain(notebook.store.get('list-1').items.map(i => i.id)), ['b', 'c', 'a', 'd2', 'd1']);
+});
+
+test('Tab autocompletes label names and double-Tab opens a selectable dropdown of existing labels', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    assert.ok(!html.includes('note-label-options'), 'datalist options should be removed');
+    assert.ok(!/<input[^>]*id="note-labels"[^>]*\blist=/.test(html), 'note-labels input must not attach a datalist');
+    assert.ok(/<input[^>]*id="note-labels"[^>]*\bautocomplete="off"/.test(html), 'note-labels should disable browser autocomplete popup');
+    assert.ok(html.includes('id="note-label-menu"'), 'label dropdown menu container should exist');
+
+    const notes = [
+        { id: 'n1', type: 'plain', title: 'Existing 1', text: 'A', labels: ['Work', 'workout', 'writing', 'my label'], pinned: false, updatedAt: 10 },
+        { id: 'n2', type: 'plain', title: 'Existing 2', text: 'B', labels: ['ideas', 'personal', 'pomodoro'], pinned: false, updatedAt: 10 },
+        { id: 'n3', type: 'plain', title: 'Target', text: 'C', labels: [], pinned: false, updatedAt: 20 },
+    ];
+    const { notebook, elements } = loadNotebook(notes);
+    const input = elements['note-labels'];
+    const menu = elements['note-label-menu'];
+    const optionText = btn => btn.children.filter(c => typeof c === 'string').join('');
+    const menuLabels = () => menu.children.map(optionText);
+
+    const typeInto = (value, start = value.length, end = start) => {
+        input.value = value;
+        input.setSelectionRange(start, end);
+        input.dispatch('input', { target: input });
+    };
+    const pressKey = (key, extra = {}) => {
+        let prevented = false;
+        let stopped = false;
+        input.dispatch('keydown', {
+            key,
+            preventDefault() { prevented = true; },
+            stopPropagation() { stopped = true; },
+            ...extra,
+        });
+        return { prevented, stopped };
+    };
+    const pressTab = (extra = {}) => pressKey('Tab', extra).prevented;
+
+    notebook.open('n3');
+    assert.equal(menu.hidden, true);
+
+    // Double-Tab on an empty input arms on first Tab and opens the dropdown listing all existing labels on second Tab.
+    typeInto('');
+    assert.equal(pressTab(), true);
+    assert.equal(menu.hidden, true);
+    assert.equal(input.value, '');
+    assert.equal(pressTab(), true);
+    assert.equal(menu.hidden, false);
+    assert.equal(input.getAttribute('aria-expanded'), 'true');
+    assert.deepStrictEqual(menuLabels(), ['ideas', 'my label', 'personal', 'pomodoro', 'Work', 'workout', 'writing']);
+    assert.equal(menu.children[0].getAttribute('aria-selected'), 'true');
+
+    // ArrowDown / ArrowUp / Tab navigate the dropdown; Enter inserts the highlighted label and closes it.
+    assert.equal(pressKey('ArrowDown').prevented, true);
+    assert.equal(menu.children[1].getAttribute('aria-selected'), 'true');
+    assert.equal(pressKey('Tab').prevented, true);
+    assert.equal(menu.children[2].getAttribute('aria-selected'), 'true');
+    assert.equal(pressKey('ArrowUp').prevented, true);
+    assert.equal(menu.children[1].getAttribute('aria-selected'), 'true');
+    assert.equal(pressKey('Enter').prevented, true);
+    assert.equal(menu.hidden, true);
+    assert.equal(input.getAttribute('aria-expanded'), 'false');
+    assert.equal(input.value, 'my label');
+    assert.deepStrictEqual(plain(notebook.draft.labels), ['my label']);
+
+    // Double-Tab on a prefix completes on first Tab, then opens a dropdown of matching labels on second Tab.
+    typeInto('w');
+    assert.equal(pressTab(), true);
+    assert.equal(input.value, 'Work');
+    assert.equal(input.selectionStart, 4);
+    assert.equal(menu.hidden, true);
+    assert.deepStrictEqual(plain(notebook.draft.labels), ['Work']);
+
+    assert.equal(pressTab(), true);
+    assert.equal(menu.hidden, false);
+    assert.deepStrictEqual(menuLabels(), ['Work', 'workout', 'writing']);
+
+    // Clicking an option in the dropdown selects it and replaces the completed label.
+    let mousedownPrevented = false;
+    menu.children[1].dispatch('mousedown', { preventDefault() { mousedownPrevented = true; } });
+    assert.equal(mousedownPrevented, true);
+    menu.children[1].dispatch('click');
+    assert.equal(menu.hidden, true);
+    assert.equal(input.value, 'workout');
+    assert.equal(input.selectionStart, 7);
+    assert.deepStrictEqual(plain(notebook.draft.labels), ['workout']);
+
+    // Escape closes the dropdown without changing the value or closing the dialog.
+    typeInto('w');
+    assert.equal(pressTab(), true);
+    assert.equal(pressTab(), true);
+    assert.equal(menu.hidden, false);
+    const esc = pressKey('Escape');
+    assert.equal(esc.prevented, true);
+    assert.equal(esc.stopped, true);
+    assert.equal(menu.hidden, true);
+    assert.equal(input.value, 'Work');
+    assert.equal(elements['note-dialog'].open, true);
+
+    // Double-Tab after a trailing comma (with or without space) lists only unused labels and inserts cleanly.
+    typeInto('personal,');
+    assert.equal(pressTab(), true);
+    assert.equal(pressTab(), true);
+    assert.equal(menu.hidden, false);
+    assert.ok(!menuLabels().includes('personal'));
+    menu.children[0].dispatch('click'); // 'ideas'
+    assert.equal(input.value, 'personal, ideas');
+    assert.deepStrictEqual(plain(notebook.draft.labels), ['personal', 'ideas']);
+
+    // Comma-separated prefix autocomplete skips already-used labels and preserves spacing.
+    typeInto('personal, p');
+    assert.equal(pressTab(), true);
+    assert.equal(input.value, 'personal, pomodoro');
+    assert.equal(input.selectionStart, 'personal, pomodoro'.length);
+    assert.deepStrictEqual(plain(notebook.draft.labels), ['personal', 'pomodoro']);
+    // Only one remaining match, so a second Tab falls through to focus movement.
+    assert.equal(pressTab(), false);
+
+    // Completing a segment in the middle of comma-separated labels preserves following labels.
+    typeInto('id, personal', 2);
+    assert.equal(pressTab(), true);
+    assert.equal(input.value, 'ideas, personal');
+    assert.equal(input.selectionStart, 5);
+    assert.deepStrictEqual(plain(notebook.draft.labels), ['ideas', 'personal']);
+
+    // Multi-word existing labels complete even after typing the space.
+    typeInto('my ');
+    assert.equal(pressTab(), true);
+    assert.equal(input.value, 'my label');
+
+    // Autosaving a half-typed label does not pollute autocomplete candidates.
+    typeInto('wo');
+    notebook._autosave();
+    assert.deepStrictEqual(plain(notebook.store.get('n3').labels), ['wo']);
+    assert.equal(pressTab(), true);
+    assert.equal(input.value, 'Work');
+
+    // Non-matching prefix, exact match (not cycling), mid-word caret, selection, and modifiers do not hijack Tab.
+    typeInto('brandnew');
+    assert.equal(pressTab(), false);
+    typeInto('ideas');
+    assert.equal(pressTab(), false);
+    typeInto('wo', 1);
+    assert.equal(pressTab(), false);
+    typeInto('wo', 0, 2);
+    assert.equal(pressTab(), false);
+    typeInto('w');
+    assert.equal(pressTab({ shiftKey: true }), false);
+    assert.equal(pressTab({ ctrlKey: true }), false);
+    assert.equal(pressTab({ isComposing: true }), false);
+
+    // Closing the editor persists the autocompleted label.
+    typeInto('id');
+    assert.equal(pressTab(), true);
+    elements['note-dialog'].close();
+    assert.deepStrictEqual(plain(notebook.store.get('n3').labels), ['ideas']);
+
+    // With no existing labels at all, Tab on an empty input falls through to focus movement.
+    const emptyEnv = loadNotebook([{ id: 'solo', type: 'plain', title: 'Solo', text: 'Hi', labels: [], pinned: false, updatedAt: 1 }]);
+    emptyEnv.notebook.open('solo');
+    let soloPrevented = false;
+    emptyEnv.elements['note-labels'].dispatch('keydown', { key: 'Tab', preventDefault() { soloPrevented = true; } });
+    assert.equal(soloPrevented, false);
 });

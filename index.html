@@ -301,10 +301,13 @@
           <div class="note-footer">
             <div id="note-panel-colors" class="swatches" role="group" aria-label="Colour" hidden></div>
             <div id="note-panel-priority" class="segmented note-priority-picker" role="group" aria-label="Priority" hidden></div>
-            <label id="note-panel-labels" class="field" hidden>Labels (comma separated)
-              <input type="text" id="note-labels" list="note-label-options" placeholder="e.g. work, ideas">
-              <datalist id="note-label-options"></datalist>
-            </label>
+            <div id="note-panel-labels" class="field" hidden>
+              <label for="note-labels">Labels (comma separated, Tab to autocomplete, double-Tab to list)</label>
+              <div class="label-input-wrap">
+                <input type="text" id="note-labels" autocomplete="off" placeholder="e.g. work, ideas" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="note-label-menu">
+                <div id="note-label-menu" class="menu label-menu" role="listbox" aria-label="Existing labels" hidden></div>
+              </div>
+            </div>
             <div class="note-bar">
               <button type="button" id="note-color-button" class="icon-button" title="Colour" aria-label="Colour"></button>
               <button type="button" id="note-priority-button" class="icon-button" title="Priority" aria-label="Priority"></button>

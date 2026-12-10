@@ -111,6 +111,81 @@ function parseLabels(text) {
 	return labels;
 }
 
+function labelSegmentAt(value, cursor) {
+	const prevComma = cursor > 0 ? value.lastIndexOf(",", cursor - 1) : -1;
+	const segStart = prevComma + 1;
+	const nextComma = value.indexOf(",", cursor);
+	const segEnd = nextComma === -1 ? value.length : nextComma;
+	const segment = value.slice(segStart, segEnd);
+	const leadingSpaces = segment.length - segment.trimStart().length;
+	const tokenStart = segStart + leadingSpaces;
+	if (cursor < tokenStart) return null;
+	if (value.slice(cursor, segEnd).trim()) return null;
+	const query = value.slice(tokenStart, cursor);
+	const used = new Set(
+		parseLabels(value.slice(0, segStart) + "," + value.slice(segEnd))
+			.map(label => label.toLowerCase()),
+	);
+	return { segStart, segEnd, tokenStart, tokenEnd: cursor, query, used };
+}
+
+/*
+ * Decide what pressing Tab in the labels input should do when the label menu is closed:
+ * - { type: "menu", items, tokenStart, tokenEnd, addSpace } on double-Tab (lists matching/available labels)
+ * - { type: "complete", value, cursor, tab } on single-Tab prefix completion
+ * - { type: "arm", tab } on first Tab in an empty segment when existing labels exist
+ * - null when Tab should fall through to normal focus movement
+ */
+function labelTabAction(value, cursor, labels, prevTab = null) {
+	if (prevTab && prevTab.value === value && prevTab.cursor === cursor && prevTab.matches.length) {
+		return {
+			type: "menu",
+			items: prevTab.matches,
+			tokenStart: prevTab.tokenStart,
+			tokenEnd: prevTab.tokenEnd,
+			addSpace: prevTab.addSpace,
+		};
+	}
+
+	const seg = labelSegmentAt(value, cursor);
+	if (!seg) return null;
+
+	const available = labels.filter(label => !seg.used.has(label.toLowerCase()));
+	if (!available.length) return null;
+
+	if (!seg.query) {
+		return {
+			type: "arm",
+			tab: {
+				value,
+				cursor,
+				tokenStart: seg.tokenStart,
+				tokenEnd: seg.tokenEnd,
+				addSpace: seg.segStart > 0 && seg.tokenStart === seg.segStart,
+				matches: available,
+			},
+		};
+	}
+
+	const lower = seg.query.toLowerCase();
+	const matches = available.filter(label => label.toLowerCase().startsWith(lower));
+	if (!matches.length) return null;
+	// Already an exact existing label (same casing): let Tab move focus instead of mutating it.
+	if (matches.some(label => label === seg.query)) return null;
+
+	const replacement = matches[0];
+	const nextValue = value.slice(0, seg.tokenStart) + replacement + value.slice(cursor);
+	const nextEnd = seg.tokenStart + replacement.length;
+	return {
+		type: "complete",
+		value: nextValue,
+		cursor: nextEnd,
+		tab: matches.length > 1
+			? { value: nextValue, cursor: nextEnd, tokenStart: seg.tokenStart, tokenEnd: nextEnd, addSpace: false, matches }
+			: null,
+	};
+}
+
 /*
  * What kind of note this is: "plain", "list" or "markdown". Notes from before Markdown notes were
  * their own kind (and those an assistant creates) are stored as "text": they show as Markdown if
@@ -143,6 +218,9 @@ class Notebook {
 		this.archived = false;   // false for active notes, true for archived notes
 		this.label = null;   // label filter, or null for every label
 		this.draft = null;   // the note open in the editor
+		this._openedLabels = [];
+		this._labelTab = null;
+		this._labelMenu = null;
 		this.unsaved = [];   // { isBusy, flush } for editors holding text not yet in the store (the diary box)
 		this.store = new SyncedList({
 			endpoint: "/api/storage/notebook",
@@ -246,6 +324,13 @@ class Notebook {
 
 	get labels() {
 		return this.labelsOf(this.store.items);
+	}
+
+	/* Existing labels from other notes plus the ones this note opened with, so autosaving a half-typed label doesn't offer it back. */
+	_existingLabels() {
+		const others = this.store.items.filter(note => !this.draft || note.id !== this.draft.id);
+		const notes = this._openedLabels.length ? [...others, { labels: this._openedLabels }] : others;
+		return this.labelsOf(notes);
 	}
 
 	labelColors(extra) {
@@ -546,6 +631,9 @@ class Notebook {
 	_edit(note, isNew) {
 		this.draft = { text: "", items: [], labels: [], color: "default", priority: "", ...note };
 		this.draft.labels = Array.isArray(this.draft.labels) ? this.draft.labels : [];
+		this._openedLabels = [...this.draft.labels];
+		this._labelTab = null;
+		this._closeLabelMenu();
 		this.draft.priority = normalizePriority(this.draft.priority);
 		this.draft.type = noteKind(this.draft);
 		this.draftIsNew = isNew;
@@ -556,7 +644,6 @@ class Notebook {
 		this.openedAs = this.lastSaved = JSON.stringify(this._normalized(this.draft));
 		this._part("title").value = this.draft.title || "";
 		this._part("labels").value = this.draft.labels.join(", ");
-		this._part("label-options").replaceChildren(...this.labels.map(label => el("option", { value: label })));
 		for (const panel of ["menu", "panel-colors", "panel-priority", "panel-labels"]) this._part(panel).hidden = true;
 		this._part("edited").textContent = this.draft.updatedAt
 			? "Edited " + new Date(this.draft.updatedAt).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
@@ -1059,12 +1146,19 @@ class Notebook {
 		};
 		box.addEventListener("input", () => this._textChanged(box.value));
 		this._bindFormatting();
+		const labelsInput = this._part("labels");
 		const syncLabels = event => {
+			this._labelTab = null;
+			this._closeLabelMenu();
 			this.draft.labels = parseLabels(event.target.value);
 			this._renderDraft();
 		};
-		this._part("labels").addEventListener("input", syncLabels);
-		this._part("labels").addEventListener("change", syncLabels);
+		labelsInput.addEventListener("input", syncLabels);
+		labelsInput.addEventListener("change", syncLabels);
+		labelsInput.addEventListener("blur", () => {
+			this._labelTab = null;
+			this._closeLabelMenu();
+		});
 		this._part("pin").addEventListener("click", () => {
 			this.draft.pinned = !this.draft.pinned;
 			if (this.draft.pinned) delete this.draft.archived;
@@ -1087,7 +1181,12 @@ class Notebook {
 		// Bottom bar: colour, priority and label panels, and the options menu.
 		const togglePanel = id => {
 			for (const panel of ["panel-colors", "panel-priority", "panel-labels"]) this._part(panel).hidden = panel !== id || !this._part(panel).hidden;
-			if (id === "panel-labels" && !this._part(id).hidden) this._part("labels").focus();
+			if (this._part("panel-labels").hidden) {
+				this._labelTab = null;
+				this._closeLabelMenu();
+			} else if (id === "panel-labels") {
+				this._part("labels").focus();
+			}
 		};
 		this._part("color-button").addEventListener("click", () => togglePanel("panel-colors"));
 		this._part("priority-button").addEventListener("click", () => togglePanel("panel-priority"));
@@ -1113,9 +1212,15 @@ class Notebook {
 		});
 		this.dialog.addEventListener("click", event => {
 			setMenu(false);   // choosing an option, or clicking anywhere else, closes the menu
+			if (!event.target?.closest?.("#note-panel-labels")) this._closeLabelMenu();
 			if (event.target === this.dialog) this.dialog.close();   // the backdrop closes (and saves), like Keep
 		});
 		this.dialog.addEventListener("keydown", event => {
+			if (event.key === "Escape" && this._labelMenu) {
+				event.preventDefault();
+				this._closeLabelMenu();
+				return;
+			}
 			if (event.key === "Escape" && !menu.hidden) {
 				event.preventDefault();
 				setMenu(false);
@@ -1131,12 +1236,141 @@ class Notebook {
 		const saveNow = () => { if (this.draft) this._autosave(); };
 		document.addEventListener("visibilitychange", () => { if (document.hidden) saveNow(); });
 		window.addEventListener("pagehide", saveNow);
-		// Enter while typing labels mustn't close the note (it would submit the form).
-		this._part("labels").addEventListener("keydown", event => {
-			if (event.key === "Enter" && !event.isComposing) event.preventDefault();
+		// Enter while typing labels mustn't close the note (it would submit the form);
+		// Tab completes the label at the caret, and double-Tab opens a dropdown of existing labels.
+		labelsInput.addEventListener("keydown", event => {
+			if (event.isComposing) return;
+			const hasModifier = !!(event.ctrlKey || event.metaKey || event.altKey);
+			if (this._labelMenu) {
+				if (event.key === "Escape") {
+					event.preventDefault();
+					event.stopPropagation?.();
+					this._closeLabelMenu();
+					return;
+				}
+				if (!hasModifier && (event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey))) {
+					event.preventDefault();
+					this._setLabelMenuIndex((this._labelMenu.index + 1) % this._labelMenu.items.length);
+					return;
+				}
+				if (!hasModifier && (event.key === "ArrowUp" || (event.key === "Tab" && event.shiftKey))) {
+					event.preventDefault();
+					this._setLabelMenuIndex((this._labelMenu.index - 1 + this._labelMenu.items.length) % this._labelMenu.items.length);
+					return;
+				}
+				if (event.key === "Enter") {
+					event.preventDefault();
+					this._chooseLabelOption(this._labelMenu.index);
+					return;
+				}
+				if (event.key === "ArrowLeft" || event.key === "ArrowRight" || event.key === "Home" || event.key === "End") {
+					this._closeLabelMenu();
+				}
+				return;
+			}
+			if (event.key === "Enter") {
+				event.preventDefault();
+				return;
+			}
+			if (event.key !== "Tab" || event.shiftKey || hasModifier) return;
+			const value = labelsInput.value;
+			const start = typeof labelsInput.selectionStart === "number" ? labelsInput.selectionStart : value.length;
+			const end = typeof labelsInput.selectionEnd === "number" ? labelsInput.selectionEnd : start;
+			if (start !== end) return;
+			const action = labelTabAction(value, start, this._existingLabels(), this._labelTab);
+			if (!action) return;
+			event.preventDefault();
+			if (action.type === "arm") {
+				this._labelTab = action.tab;
+				return;
+			}
+			if (action.type === "menu") {
+				this._labelTab = null;
+				this._openLabelMenu(action.items, action.tokenStart, action.tokenEnd, action.addSpace);
+				return;
+			}
+			labelsInput.value = action.value;
+			if (typeof labelsInput.setSelectionRange === "function") labelsInput.setSelectionRange(action.cursor, action.cursor);
+			this._labelTab = action.tab;
+			this.draft.labels = parseLabels(action.value);
+			this._renderDraft();
 		});
 		// Every way of closing the editor (Done, Escape) saves the note.
-		this.dialog.addEventListener("close", () => this._saveDraft());
+		this.dialog.addEventListener("close", () => {
+			this._labelTab = null;
+			this._closeLabelMenu();
+			this._saveDraft();
+		});
+	}
+
+	_openLabelMenu(items, tokenStart, tokenEnd, addSpace = false) {
+		const menu = this._part("label-menu");
+		const input = this._part("labels");
+		if (!menu || !items.length) return;
+		const colors = this.labelColors();
+		this._labelMenu = { items, index: 0, tokenStart, tokenEnd, addSpace };
+		menu.replaceChildren(...items.map((label, i) => el("button", {
+			type: "button",
+			id: `note-label-option-${i}`,
+			role: "option",
+			tabindex: "-1",
+			dataset: { labelColor: colors.get(label.toLowerCase()) || "default" },
+			"aria-selected": String(i === 0),
+			onmousedown: event => event.preventDefault(),
+			onmouseenter: () => this._setLabelMenuIndex(i),
+			onclick: () => this._chooseLabelOption(i),
+		}, el("span", { class: "label-dot" }), label)));
+		menu.hidden = false;
+		input.setAttribute("aria-expanded", "true");
+		input.setAttribute("aria-activedescendant", "note-label-option-0");
+	}
+
+	_setLabelMenuIndex(index) {
+		if (!this._labelMenu) return;
+		const menu = this._part("label-menu");
+		const input = this._part("labels");
+		this._labelMenu.index = index;
+		const options = menu ? menu.children : [];
+		for (let i = 0; i < options.length; i++) {
+			options[i].setAttribute("aria-selected", String(i === index));
+		}
+		input.setAttribute("aria-activedescendant", `note-label-option-${index}`);
+		if (options[index] && typeof options[index].scrollIntoView === "function") {
+			options[index].scrollIntoView({ block: "nearest" });
+		}
+	}
+
+	_chooseLabelOption(index) {
+		const state = this._labelMenu;
+		if (!state) return;
+		const label = state.items[index];
+		if (!label) return;
+		const input = this._part("labels");
+		const value = input.value;
+		const insert = (state.addSpace ? " " : "") + label;
+		const nextValue = value.slice(0, state.tokenStart) + insert + value.slice(state.tokenEnd);
+		const nextCursor = state.tokenStart + insert.length;
+		this._closeLabelMenu();
+		this._labelTab = null;
+		input.value = nextValue;
+		if (typeof input.setSelectionRange === "function") input.setSelectionRange(nextCursor, nextCursor);
+		input.focus();
+		this.draft.labels = parseLabels(nextValue);
+		this._renderDraft();
+	}
+
+	_closeLabelMenu() {
+		this._labelMenu = null;
+		const menu = this._part("label-menu");
+		const input = this._part("labels");
+		if (menu) {
+			menu.hidden = true;
+			menu.replaceChildren();
+		}
+		if (input) {
+			input.setAttribute("aria-expanded", "false");
+			if (typeof input.removeAttribute === "function") input.removeAttribute("aria-activedescendant");
+		}
 	}
 
 	/* The formatting toolbar, Ctrl+B / I / K, and switching between writing and the formatted view. */
