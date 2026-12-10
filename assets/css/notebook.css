@@ -944,6 +944,29 @@ button.icon-button:has(.icon) {
   background-color: var(--overlay-soft);
 }
 
+#note-panel-labels > label {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.label-input-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+}
+
+.label-menu {
+  left: 0;
+  right: 0;
+  min-width: 0;
+  max-height: 13rem;
+  overflow-y: auto;
+}
+
+.label-menu button[aria-selected="true"] {
+  background-color: var(--bg-hover);
+}
+
 /* Sticky bottom area: colour/priority/label panels (when open) and the action bar.
    Stays at the bottom of the editor while a long note scrolls under it, so opening a panel
    never hides it below the fold or behind the bar. */
