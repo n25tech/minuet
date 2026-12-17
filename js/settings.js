@@ -33,6 +33,8 @@ class SettingsView {
 			el("input", { type: "radio", name: "settings-level", value, checked: value === "suggest" }),
 			el("span", {}, el("strong", {}, level.label), el("small", {}, level.detail)))));
 		this.part("history-refresh").addEventListener("click", () => this.loadHistory());
+		const clearBtn = this.part("history-clear");
+		if (clearBtn) clearBtn.addEventListener("click", () => this.clearHistoryLog());
 		const mcpBox = this.part("mcp-url");
 		if (mcpBox) mcpBox.replaceChildren(this._copyable("MCP server address (OAuth)", this.mcpUrl, "Paste this into Claude, ChatGPT, or Gemini CLI to connect with OAuth."));
 		this._fillTimezones();
@@ -70,6 +72,8 @@ class SettingsView {
 		newToken.replaceChildren();
 		this.part("tokens").replaceChildren();
 		this.part("history").replaceChildren();
+		const clearBar = this.part("history-clear-bar");
+		if (clearBar) clearBar.hidden = true;
 		this.part("token-name").value = "";
 		for (const id of ["timezone-error", "token-error", "history-error"]) this._error(id, null);
 	}
@@ -220,7 +224,30 @@ class SettingsView {
 			this.part("history").replaceChildren(...(changes.length ? changes.map(change => this._historyRow(change)) : [
 				el("p", { class: "empty-state" }, "Nothing has been changed through a token yet."),
 			]));
+			const clearBar = this.part("history-clear-bar");
+			if (clearBar) clearBar.hidden = changes.length === 0;
 			this._error("history-error", null);
+		} catch (error) {
+			this._error("history-error", error);
+		}
+	}
+
+	async clearHistoryLog() {
+		const scopeEl = this.part("history-clear-scope");
+		const scope = scopeEl ? scopeEl.value : "all";
+		const days = scope === "all" ? null : Number(scope);
+		const promptText = days
+			? `Clear log entries older than ${days} days? Your notes and calendar won't be changed, but cleared entries can no longer be undone.`
+			: "Clear the entire token change log? Your notes and calendar won't be changed, but cleared entries can no longer be undone.";
+		if (typeof confirm === "function" && !confirm(promptText)) return;
+		try {
+			const query = days ? `?olderThanDays=${encodeURIComponent(days)}` : "";
+			const { deleted } = await this.request(`/api/history${query}`, { method: "DELETE" });
+			await this.loadHistory();
+			if (typeof toast === "function") {
+				if (deleted > 0) toast([`Cleared ${deleted} log ${deleted === 1 ? "entry" : "entries"}.`]);
+				else toast([days ? `No log entries older than ${days} days.` : "No log entries to clear."]);
+			}
 		} catch (error) {
 			this._error("history-error", error);
 		}

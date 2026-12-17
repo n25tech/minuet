@@ -74,6 +74,27 @@
   gap: 0.5rem;
 }
 
+.settings-history-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.settings-history-actions[hidden] {
+  display: none;
+}
+
+.settings-history-actions select {
+  width: auto;
+  min-width: 11rem;
+  min-height: 2.1rem;
+}
+
+.settings-history-actions button {
+  min-height: 2.1rem;
+}
+
 /* Tokens and history entries */
 .settings-list {
   display: flex;
