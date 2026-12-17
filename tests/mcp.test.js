@@ -300,21 +300,39 @@ test('Bad tool input is reported to the caller and changes nothing', async () =>
     assert.deepStrictEqual((await stored(calendarApi)).events, []);
 });
 
-test('Calendar tasks: one-off and repeating tasks track completion, roll over when overdue, and free slots when done', async () => {
+test('Calendar tasks: fixed by default, moving tasks roll over with allowed_days and window, and free slots when done', async () => {
     const { newToken, call, stored } = await setup();
     const token = (await newToken(ALL)).token;
     const today = (await call(token, 'get_context')).now.slice(0, 10);
 
-    // An overdue one-off task from the past rolls forward to today in list_schedule.
-    const overdue = await call(token, 'add_event', { type: 'task', title: 'File taxes', start: '2020-04-15' });
-    assert.deepStrictEqual([overdue.event.type, overdue.event.done], ['task', false]);
+    // By default a task is fixed and stays on its scheduled date even when overdue.
+    const fixed = await call(token, 'add_event', { type: 'task', title: 'Old receipt', start: '2020-04-15' });
+    assert.deepStrictEqual([fixed.event.type, fixed.event.done, fixed.event.moving], ['task', false, false]);
+    const todayBeforeMoving = await call(token, 'list_schedule', { from: today, to: today });
+    assert.strictEqual(todayBeforeMoving.occurrences.find(o => o.task_id === fixed.id), undefined);
+
+    // An overdue moving one-off task from the past rolls forward to today in list_schedule.
+    const overdue = await call(token, 'add_event', { type: 'task', moving: true, title: 'File taxes', start: '2020-04-15' });
+    assert.deepStrictEqual([overdue.event.type, overdue.event.done, overdue.event.moving], ['task', false, true]);
     const todaySchedule = await call(token, 'list_schedule', { from: today, to: today });
     const rolled = todaySchedule.occurrences.find(o => o.task_id === overdue.id);
-    assert.deepStrictEqual([rolled.kind, rolled.start, rolled.done, rolled.rescheduled_from], ['task', today, false, '2020-04-15']);
+    assert.deepStrictEqual([rolled.kind, rolled.start, rolled.done, rolled.moving, rolled.rescheduled_from], ['task', today, false, true, '2020-04-15']);
 
     // Marking it done freezes its date on today.
     const completed = await call(token, 'update_event', { id: overdue.id, done: true });
     assert.deepStrictEqual([completed.event.done, completed.event.start], [true, today]);
+
+    // Moving tasks support allowed_days and window_start/window_end, and reject invalid combinations.
+    const windowed = await call(token, 'add_event', {
+        type: 'task', moving: true, title: 'Bank errand', start: day,
+        allowed_days: ['mon', 'tue', 'wed', 'thu', 'fri'],
+        window_start: '09:00', window_end: '17:00',
+    });
+    assert.deepStrictEqual(windowed.event.allowed_days, ['mon', 'tue', 'wed', 'thu', 'fri']);
+    assert.deepStrictEqual([windowed.event.window_start, windowed.event.window_end], ['09:00', '17:00']);
+    await assert.rejects(call(token, 'add_event', { type: 'task', title: 'Bad', start: day, allowed_days: ['mon'] }), /only for moving tasks/);
+    await assert.rejects(call(token, 'add_event', { type: 'event', title: 'Bad', start: day, moving: true }), /only for calendar tasks/);
+    await assert.rejects(call(token, 'add_event', { type: 'task', moving: true, title: 'Bad', start: `${day}T18:00`, end: `${day}T19:00`, window_start: '09:00', window_end: '17:00' }), /inside its time window/);
 
     // A monthly repeating task in the future tracks completion per occurrence.
     const monthly = await call(token, 'add_event', { type: 'task', title: 'Pay rent', start: '2030-03-01', repeat: 'monthly' });
@@ -337,7 +355,7 @@ test('Calendar tasks: one-off and repeating tasks track completion, roll over wh
     // Plain events reject "done".
     const ev = await call(token, 'add_event', { title: 'Concert', start: day });
     await assert.rejects(call(token, 'update_event', { id: ev.id, done: true }), /only for calendar tasks/);
-    assert.strictEqual((await stored(calendarApi)).events.filter(e => e.type === 'task').length, 3);
+    assert.strictEqual((await stored(calendarApi)).events.filter(e => e.type === 'task').length, 5);
 });
 
 test('Notes support priority via create_note, update_note, list_notes, and get_note', async () => {

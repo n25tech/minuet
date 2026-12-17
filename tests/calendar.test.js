@@ -190,12 +190,20 @@ const expandTasks = (list, from, to, today) => Array.from(
     o => ({ key: o.key, start: toLocalISO(o.start), end: toLocalISO(o.end), done: o.done, rolledOver: o.rolledOver }),
 );
 
-test('An uncompleted one-off task rolls forward day by day to today, then freezes when completed', () => {
-    const allDay = { id: 't1', type: 'task', allDay: true, start: '2026-12-01', end: '2026-12-01', done: false };
-    const timed = { id: 't2', type: 'task', allDay: false, start: '2026-12-01T09:30', end: '2026-12-01T10:15', done: false };
-    const future = { id: 't3', type: 'task', allDay: true, start: '2026-12-10', end: '2026-12-10', done: false };
+test('Fixed tasks (default) stay on their scheduled date; moving tasks roll forward day by day and freeze when completed', () => {
+    const fixedPast = { id: 'f1', type: 'task', allDay: true, start: '2026-12-01', end: '2026-12-01', done: false };
+    const fixedRepeat = { id: 'f2', type: 'task', allDay: true, start: '2026-11-01', end: '2026-11-01', repeat: { freq: 'monthly', until: null }, completed: [] };
+    // Fixed tasks do NOT roll forward to Dec 6: they stay on Dec 1.
+    assert.deepStrictEqual(expandTasks([fixedPast, fixedRepeat], '2026-12-01', '2026-12-07', '2026-12-06'), [
+        { key: '2026-12-01', start: '2026-12-01T00:00', end: '2026-12-02T00:00', done: false, rolledOver: false },
+        { key: '2026-12-01', start: '2026-12-01T00:00', end: '2026-12-02T00:00', done: false, rolledOver: false },
+    ]);
 
-    // On Dec 6, Dec 1 tasks are no longer on Dec 1 — they rolled forward to Dec 6 keeping their time of day.
+    const allDay = { id: 't1', type: 'task', moving: true, allDay: true, start: '2026-12-01', end: '2026-12-01', done: false };
+    const timed = { id: 't2', type: 'task', moving: true, allDay: false, start: '2026-12-01T09:30', end: '2026-12-01T10:15', done: false };
+    const future = { id: 't3', type: 'task', moving: true, allDay: true, start: '2026-12-10', end: '2026-12-10', done: false };
+
+    // On Dec 6, Dec 1 moving tasks are no longer on Dec 1 — they rolled forward to Dec 6 keeping their time of day.
     assert.deepStrictEqual(expandTasks([allDay, timed], '2026-12-01', '2026-12-06', '2026-12-06'), []);
     assert.deepStrictEqual(expandTasks([allDay, timed, future], '2026-12-06', '2026-12-12', '2026-12-06'), [
         { key: '2026-12-01', start: '2026-12-06T00:00', end: '2026-12-07T00:00', done: false, rolledOver: true },
@@ -203,7 +211,7 @@ test('An uncompleted one-off task rolls forward day by day to today, then freeze
         { key: '2026-12-10', start: '2026-12-10T00:00', end: '2026-12-11T00:00', done: false, rolledOver: false },
     ]);
 
-    // Completing a rolled-over task on Dec 6 keeps it on Dec 6 even when tomorrow (Dec 7) arrives.
+    // Completing a rolled-over moving task on Dec 6 keeps it on Dec 6 even when tomorrow (Dec 7) arrives.
     const [occ] = expandEvents([allDay], parseLocal('2026-12-06'), parseLocal('2026-12-07'), parseLocal('2026-12-06'));
     const doneTask = setTaskDone(allDay, occ.key, true, occ.start, occ.end);
     assert.deepStrictEqual([doneTask.done, doneTask.start, doneTask.end], [true, '2026-12-06', '2026-12-06']);
@@ -212,9 +220,9 @@ test('An uncompleted one-off task rolls forward day by day to today, then freeze
     ]);
 });
 
-test('A monthly repeating task tracks completion per month and rolls over only the current cycle', () => {
+test('A monthly repeating moving task tracks completion per month and rolls over only the current cycle', () => {
     const rent = {
-        id: 'rent', type: 'task', allDay: true,
+        id: 'rent', type: 'task', moving: true, allDay: true,
         start: '2026-10-01', end: '2026-10-01',
         repeat: { freq: 'monthly', until: null },
         completed: ['2026-10-01'],
@@ -245,13 +253,13 @@ test('A monthly repeating task tracks completion per month and rolls over only t
     ]);
 });
 
-test('Daily and weekly repeating tasks do not pile up duplicates on today', () => {
-    const daily = { id: 'd', type: 'task', allDay: true, start: '2026-12-01', end: '2026-12-01', repeat: { freq: 'daily' } };
+test('Daily and weekly repeating moving tasks do not pile up duplicates on today', () => {
+    const daily = { id: 'd', type: 'task', moving: true, allDay: true, start: '2026-12-01', end: '2026-12-01', repeat: { freq: 'daily' } };
     assert.deepStrictEqual(expandTasks([daily], '2026-12-06', '2026-12-07', '2026-12-06'), [
         { key: '2026-12-06', start: '2026-12-06T00:00', end: '2026-12-07T00:00', done: false, rolledOver: false },
     ]);
 
-    const weekly = { id: 'w', type: 'task', allDay: true, start: '2026-11-23', end: '2026-11-23', repeat: { freq: 'weekly' } };
+    const weekly = { id: 'w', type: 'task', moving: true, allDay: true, start: '2026-11-23', end: '2026-11-23', repeat: { freq: 'weekly' } };
     // On Sun Dec 6, Nov 30 rolls to Dec 6; Nov 23 stays on Nov 23.
     assert.deepStrictEqual(expandTasks([weekly], '2026-12-06', '2026-12-07', '2026-12-06'), [
         { key: '2026-11-30', start: '2026-12-06T00:00', end: '2026-12-07T00:00', done: false, rolledOver: true },
@@ -262,22 +270,22 @@ test('Daily and weekly repeating tasks do not pile up duplicates on today', () =
     ]);
 });
 
-test('Repeating task rollover edge cases: 31st, leap day, past until, and excluded current cycle', () => {
+test('Repeating moving task rollover edge cases: 31st, leap day, past until, and excluded current cycle', () => {
     // Monthly on 31st: Jan 31 rolls to Mar 10 even in a 1-day view for Mar 10.
-    const m31 = { id: 'm31', type: 'task', allDay: true, start: '2026-01-31', end: '2026-01-31', repeat: { freq: 'monthly' } };
+    const m31 = { id: 'm31', type: 'task', moving: true, allDay: true, start: '2026-01-31', end: '2026-01-31', repeat: { freq: 'monthly' } };
     assert.deepStrictEqual(expandTasks([m31], '2026-03-10', '2026-03-11', '2026-03-10'), [
         { key: '2026-01-31', start: '2026-03-10T00:00', end: '2026-03-11T00:00', done: false, rolledOver: true },
     ]);
 
     // Yearly on Feb 29: 2024-02-29 rolls to 2026-12-06 in a 1-day view.
-    const leap = { id: 'leap', type: 'task', allDay: true, start: '2024-02-29', end: '2024-02-29', repeat: { freq: 'yearly' } };
+    const leap = { id: 'leap', type: 'task', moving: true, allDay: true, start: '2024-02-29', end: '2024-02-29', repeat: { freq: 'yearly' } };
     assert.deepStrictEqual(expandTasks([leap], '2026-12-06', '2026-12-07', '2026-12-06'), [
         { key: '2024-02-29', start: '2026-12-06T00:00', end: '2026-12-07T00:00', done: false, rolledOver: true },
     ]);
 
     // Series whose "until" already passed still rolls its last uncompleted occurrence to today,
     // and once completed there, stays visible on that day even in a 1-day view.
-    const ended = { id: 'ended', type: 'task', allDay: true, start: '2025-01-01', end: '2025-01-01', repeat: { freq: 'monthly', until: '2025-03-01' } };
+    const ended = { id: 'ended', type: 'task', moving: true, allDay: true, start: '2025-01-01', end: '2025-01-01', repeat: { freq: 'monthly', until: '2025-03-01' } };
     const [rolled] = expandEvents([ended], parseLocal('2026-12-06'), parseLocal('2026-12-07'), parseLocal('2026-12-06'));
     assert.strictEqual(rolled.key, '2025-03-01');
     assert.strictEqual(rolled.rolledOver, true);
@@ -288,18 +296,45 @@ test('Repeating task rollover edge cases: 31st, leap day, past until, and exclud
 
     // Excluding the current cycle does not resurrect an earlier missed cycle onto today.
     const skipped = {
-        id: 'skip', type: 'task', allDay: true, start: '2026-11-01', end: '2026-11-01',
+        id: 'skip', type: 'task', moving: true, allDay: true, start: '2026-11-01', end: '2026-11-01',
         repeat: { freq: 'monthly' }, exdates: ['2026-12-01'],
     };
     assert.deepStrictEqual(expandTasks([skipped], '2026-12-06', '2026-12-07', '2026-12-06'), []);
 });
 
-test('resolveSchedule ignores completed timed tasks and handles rolled-over timed tasks on today', () => {
+test('Moving tasks respect allowedDays and advance to the next allowed weekday without colliding with repeating cycles', () => {
+    // 2026-12-11 is Friday; 2026-12-12 is Saturday; 2026-12-14 is Monday.
+    const weekdayTask = {
+        id: 'wd', type: 'task', moving: true, allDay: true,
+        start: '2026-12-11', end: '2026-12-11', done: false,
+        allowedDays: [1, 2, 3, 4, 5],
+    };
+    // On Saturday Dec 12, it skips Sat & Sun and appears on Monday Dec 14.
+    assert.deepStrictEqual(expandTasks([weekdayTask], '2026-12-12', '2026-12-14', '2026-12-12'), []);
+    assert.deepStrictEqual(expandTasks([weekdayTask], '2026-12-12', '2026-12-16', '2026-12-12'), [
+        { key: '2026-12-11', start: '2026-12-14T00:00', end: '2026-12-15T00:00', done: false, rolledOver: true },
+    ]);
+
+    // Weekly Monday task restricted to Mon–Wed: on Thu Dec 10, next allowed day is Mon Dec 14 (which IS the next cycle),
+    // so Mon Dec 7 stays missed on Dec 7 instead of colliding with Dec 14.
+    const monWed = {
+        id: 'mw', type: 'task', moving: true, allDay: true,
+        start: '2026-12-07', end: '2026-12-07',
+        repeat: { freq: 'weekly', until: null },
+        allowedDays: [1, 2, 3],
+    };
+    assert.deepStrictEqual(expandTasks([monWed], '2026-12-07', '2026-12-15', '2026-12-10'), [
+        { key: '2026-12-07', start: '2026-12-07T00:00', end: '2026-12-08T00:00', done: false, rolledOver: false },
+        { key: '2026-12-14', start: '2026-12-14T00:00', end: '2026-12-15T00:00', done: false, rolledOver: false },
+    ]);
+});
+
+test('resolveSchedule ignores completed timed tasks, handles rolled-over moving tasks, and respects moving windows', () => {
     const today = parseLocal('2026-12-06');
     const tasks = [
         { id: 'doneCommitted', type: 'task', start: '2026-12-06T09:00', end: '2026-12-06T10:00', status: 'committed', done: true },
         { id: 'doneSuggested', type: 'task', start: '2026-12-06T09:00', end: '2026-12-06T10:00', status: 'suggested', done: true },
-        { id: 'overdue', type: 'task', start: '2026-12-04T09:00', end: '2026-12-04T09:30', status: 'suggested', done: false },
+        { id: 'overdue', type: 'task', moving: true, start: '2026-12-04T09:00', end: '2026-12-04T09:30', status: 'suggested', done: false },
         { id: 'meeting', start: '2026-12-06T09:00', end: '2026-12-06T10:00', status: 'committed' },
     ];
     const result = resolveSchedule(tasks, ['meeting'], today);
@@ -308,4 +343,18 @@ test('resolveSchedule ignores completed timed tasks and handles rolled-over time
     assert.deepStrictEqual(plain(Object.fromEntries(result.patches)), {
         overdue: { start: '2026-12-06T10:00', end: '2026-12-06T10:30' },
     });
+
+    // Two suggested moving tasks can share the same time inside a window without clashing.
+    const shared = resolveSchedule([
+        { id: 'm1', type: 'task', moving: true, start: '2026-12-11T10:00', end: '2026-12-11T11:00', window: { start: '09:00', end: '12:00' }, allowedDays: [1, 2, 3, 4, 5] },
+        { id: 'm2', type: 'task', moving: true, start: '2026-12-11T10:00', end: '2026-12-11T11:00', window: { start: '09:00', end: '12:00' }, allowedDays: [1, 2, 3, 4, 5] },
+    ], ['m2'], parseLocal('2026-12-11'));
+    assert.deepStrictEqual(plain(shared.moved), []);
+
+    // If a committed event fills Friday's entire 09:00–12:00 window, a Mon–Fri moving task advances to Monday 09:00 instead of being dropped.
+    const nextAllowed = resolveSchedule([
+        { id: 'block', start: '2026-12-11T09:00', end: '2026-12-11T12:00', status: 'committed' },
+        { id: 'm1', type: 'task', moving: true, start: '2026-12-11T10:00', end: '2026-12-11T11:00', window: { start: '09:00', end: '12:00' }, allowedDays: [1, 2, 3, 4, 5] },
+    ], ['block'], parseLocal('2026-12-11'));
+    assert.deepStrictEqual(Array.from(nextAllowed.moved, m => `${m.task.id}>${toLocalISO(m.to)}`), ['m1>2026-12-14T09:00']);
 });

@@ -1,5 +1,6 @@
 import {
     toYMD, toLocalISO, parseLocal, startOfDay, addDays, eventBounds, setTaskDone, expandEvents,
+    normalizeAllowedDays, normalizeTimeWindow, nextAllowedDate, isMovingTask,
     TODO_NOTE_ID, isDefaultNote, noteHeading, normalizePriority, labelColorMap, effectiveNoteColor, noteColorToEventColor,
     calendarLinkOf, linkedEventsFor, linkedTaskFromDue, syncCompletionToNote, syncCompletionToEvents,
 } from './core.js';
@@ -25,6 +26,7 @@ const EVENT_TYPES = ['event', 'task'];
 const EVENT_COLORS = ['green', 'blue', 'teal', 'purple', 'orange', 'rose', 'red', 'slate'];
 const NOTE_COLORS = ['default', 'red', 'orange', 'yellow', 'green', 'teal', 'blue', 'purple'];
 const PRIORITIES = ['none', 'low', 'medium', 'high'];
+const WEEKDAYS = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'];
 const randomEventColor = () => EVENT_COLORS[Math.floor(Math.random() * EVENT_COLORS.length)];
 const todayOf = ctx => startOfDay(parseLocal(ctx.now));
 
@@ -171,8 +173,84 @@ function applyLinkedTaskArgs(ctx, draft, link, { title, priority = '', done = fa
     return [next.id];
 }
 
+/* Parse and validate moving/allowed_days/window_start/window_end arguments for a calendar item. */
+function applyMovingArgs(target, args) {
+    const hasMovingArg = args.moving !== undefined;
+    const hasDaysArg = args.allowed_days !== undefined;
+    const hasWindowArg = args.window_start !== undefined || args.window_end !== undefined;
+    if (hasMovingArg && typeof args.moving !== 'boolean') throw new ToolError('“moving” must be true or false.');
+    if (target.type !== 'task') {
+        if (hasMovingArg || hasDaysArg || hasWindowArg) {
+            throw new ToolError('“moving”, “allowed_days”, and “window_start”/“window_end” are only for calendar tasks (pass type: "task").');
+        }
+        delete target.moving;
+        delete target.allowedDays;
+        delete target.window;
+        return;
+    }
+    if (hasMovingArg) {
+        if (args.moving) target.moving = true;
+        else {
+            delete target.moving;
+            delete target.allowedDays;
+            delete target.window;
+        }
+    }
+    if (!target.moving) {
+        if (hasDaysArg || hasWindowArg) {
+            throw new ToolError('“allowed_days” and “window_start”/“window_end” are only for moving tasks (pass moving: true).');
+        }
+        delete target.moving;
+        delete target.allowedDays;
+        delete target.window;
+        return;
+    }
+    if (hasDaysArg) {
+        if (!Array.isArray(args.allowed_days)) throw new ToolError('“allowed_days” must be a list of weekdays (sun, mon, tue, wed, thu, fri, sat).');
+        const mapped = [];
+        for (const raw of args.allowed_days) {
+            if (typeof raw !== 'string') throw new ToolError('“allowed_days” entries must be weekday names (sun..sat).');
+            const idx = WEEKDAYS.indexOf(raw.trim().toLowerCase());
+            if (idx === -1) throw new ToolError(`Unknown weekday “${raw}” in “allowed_days”. Use: ${WEEKDAYS.join(', ')}.`);
+            mapped.push(idx);
+        }
+        const normDays = normalizeAllowedDays(mapped);
+        if (normDays) target.allowedDays = normDays;
+        else delete target.allowedDays;
+    }
+    if (hasWindowArg) {
+        const rawStart = args.window_start === undefined ? (target.window && target.window.start) || '' : args.window_start;
+        const rawEnd = args.window_end === undefined ? (target.window && target.window.end) || '' : args.window_end;
+        if (typeof rawStart !== 'string' || typeof rawEnd !== 'string') {
+            throw new ToolError('“window_start” and “window_end” must be HH:MM times (or "" to clear).');
+        }
+        if (rawStart === '' && rawEnd === '') {
+            delete target.window;
+        } else {
+            if (!TIME.test(rawStart) || !TIME.test(rawEnd)) {
+                throw new ToolError('“window_start” and “window_end” must both be HH:MM (or both "" to clear).');
+            }
+            const normWin = normalizeTimeWindow({ start: rawStart, end: rawEnd });
+            if (!normWin) throw new ToolError('“window_end” must be after “window_start”.');
+            target.window = normWin;
+        }
+    }
+    if (target.window && !target.allDay) {
+        const startDate = target.start.slice(0, 10);
+        const endDate = target.end.slice(0, 10);
+        const startTime = target.start.slice(11, 16);
+        const endTime = target.end.slice(11, 16);
+        if (startDate !== endDate || startTime < target.window.start || endTime > target.window.end) {
+            throw new ToolError('A timed moving task\'s start and end must fit inside its time window.');
+        }
+    }
+}
+
 const eventView = event => {
     const link = calendarLinkOf(event);
+    const moving = isMovingTask(event);
+    const allowedDays = moving ? normalizeAllowedDays(event.allowedDays) : null;
+    const win = moving ? normalizeTimeWindow(event.window) : null;
     return {
         id: event.id,
         type: event.type === 'task' ? 'task' : 'event',
@@ -185,7 +263,12 @@ const eventView = event => {
         status: statusOf(event),
         priority: normalizePriority(event.priority) || 'none',
         color: event.color || EVENT_COLORS[0],
-        ...(event.type === 'task' ? (event.repeat ? { completed: event.completed || [] } : { done: !!event.done }) : {}),
+        ...(event.type === 'task' ? {
+            moving,
+            ...(allowedDays ? { allowed_days: allowedDays.map(d => WEEKDAYS[d]) } : {}),
+            ...(win ? { window_start: win.start, window_end: win.end } : {}),
+            ...(event.repeat ? { completed: event.completed || [] } : { done: !!event.done }),
+        } : {}),
         ...(event.description ? { description: event.description } : {}),
         ...(link ? { note_id: link.noteId, ...(link.itemId ? { todo_id: link.itemId } : {}) } : {}),
     };
@@ -289,7 +372,7 @@ export const TOOLS = [
                     'When a committed task lands on suggested ones they are moved to the next free time that day, or taken off the calendar if the day is full. Write tools report this under "adjustments".',
                     'All-day tasks never clash.',
                     'Everything on the calendar is a calendar event or calendar task (type: "task"), which may optionally link to a note (note_id) or a checklist entry (note_id + todo_id).',
-                    'Calendar tasks track completion (per occurrence when repeating); uncompleted tasks roll forward to today (for repeating tasks, only the current cycle rolls forward). Completion of a non-repeating task linked to a checklist entry syncs both ways.',
+                    'Calendar tasks track completion (per occurrence when repeating) and are fixed by default (they stay on their scheduled date). Pass moving: true for a moving task that rolls forward day by day until completed, optionally restricted to allowed_days (sun..sat) and a window_start..window_end HH:MM completion window. Completion of a non-repeating task linked to a checklist entry syncs both ways.',
                 ],
                 counts: {
                     notes: activeNotes.length,
@@ -324,6 +407,9 @@ export const TOOLS = [
                 occurrences: expandEvents(events, parseLocal(from), end, today).map(({ event: task, start, end: finish, key, done, rolledOver }) => {
                     const link = calendarLinkOf(task);
                     const prio = normalizePriority(task.priority);
+                    const moving = isMovingTask(task);
+                    const allowedDays = moving ? normalizeAllowedDays(task.allowedDays) : null;
+                    const win = moving ? normalizeTimeWindow(task.window) : null;
                     return {
                         task_id: task.id,
                         kind: task.type === 'task' ? 'task' : 'event',
@@ -334,7 +420,13 @@ export const TOOLS = [
                         status: statusOf(task),
                         ...(prio ? { priority: prio } : {}),
                         ...(task.repeat ? { repeat: task.repeat.freq, occurrence: key } : {}),
-                        ...(task.type === 'task' ? { done: !!done, ...(rolledOver ? { rescheduled_from: key } : {}) } : {}),
+                        ...(task.type === 'task' ? {
+                            done: !!done,
+                            moving,
+                            ...(allowedDays ? { allowed_days: allowedDays.map(d => WEEKDAYS[d]) } : {}),
+                            ...(win ? { window_start: win.start, window_end: win.end } : {}),
+                            ...(rolledOver ? { rescheduled_from: key } : {}),
+                        } : {}),
                         ...(link ? { note_id: link.noteId, ...(link.itemId ? { todo_id: link.itemId } : {}) } : {}),
                     };
                 }),
@@ -471,7 +563,7 @@ export const TOOLS = [
         name: 'add_event',
         title: 'Add calendar event or task',
         scope: 'suggest',
-        description: 'Add a calendar event or task (pass type: "task" for a task that can be completed and rolls over if unfinished). Give start as YYYY-MM-DD for all-day or YYYY-MM-DDTHH:MM for timed (end defaults to one hour later).',
+        description: 'Add a calendar event or task (pass type: "task" for a completable task; tasks are fixed by default, or pass moving: true to roll forward day by day until done). Give start as YYYY-MM-DD for all-day or YYYY-MM-DDTHH:MM for timed (end defaults to one hour later).',
         inputSchema: {
             type: 'object',
             properties: {
@@ -484,6 +576,10 @@ export const TOOLS = [
                 status: TASK_PROPERTIES.status,
                 priority: { type: 'string', enum: PRIORITIES, description: 'none (default), low, medium, or high.' },
                 done: { type: 'boolean', description: 'For a non-repeating task only: whether it is already completed.' },
+                moving: { type: 'boolean', description: 'For tasks only: false (default, fixed on its date) or true (rolls forward day by day until completed).' },
+                allowed_days: { type: 'array', items: { type: 'string', enum: WEEKDAYS }, description: 'For moving tasks only: allowed weekdays (sun..sat). Omit or pass all 7 for every day.' },
+                window_start: { type: 'string', description: 'For moving tasks only: earliest HH:MM completion time (requires window_end).' },
+                window_end: { type: 'string', description: 'For moving tasks only: latest HH:MM completion time (requires window_start).' },
                 description: { type: 'string' },
                 color: { type: 'string', enum: EVENT_COLORS, description: 'Optional; picked randomly when left out.' },
                 note_id: { type: 'string', description: 'Optional. Link this calendar event/task to a note.' },
@@ -518,6 +614,7 @@ export const TOOLS = [
                 exdates: [],
                 ...(type === 'task' ? (repeat === 'none' ? { done: !!args.done } : { completed: [] }) : {}),
             };
+            applyMovingArgs(baseEvent, args);
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 const { provided, link } = resolveLinkArgs(draft, args);
                 const event = provided && link ? { ...baseEvent, link } : { ...baseEvent };
@@ -550,6 +647,10 @@ export const TOOLS = [
                 priority: { type: 'string', enum: PRIORITIES },
                 done: { type: 'boolean', description: 'For calendar tasks: mark completed or not completed.' },
                 occurrence: whenSchema('For repeating tasks with “done”: the occurrence key YYYY-MM-DD from list_schedule.'),
+                moving: { type: 'boolean', description: 'For tasks only: false (fixed) or true (rolls forward day by day until completed).' },
+                allowed_days: { type: 'array', items: { type: 'string', enum: WEEKDAYS }, description: 'For moving tasks only: allowed weekdays (sun..sat); pass [] to allow every day.' },
+                window_start: { type: 'string', description: 'For moving tasks only: earliest HH:MM completion time (pass "" with window_end "" to clear).' },
+                window_end: { type: 'string', description: 'For moving tasks only: latest HH:MM completion time (pass "" with window_start "" to clear).' },
                 description: { type: 'string' },
                 color: { type: 'string', enum: EVENT_COLORS },
                 note_id: { type: 'string', description: 'Link to a note (pass "" to unlink).' },
@@ -577,7 +678,8 @@ export const TOOLS = [
                 if (!event) throw new ToolError(`There is no event with id “${id}”. Use list_schedule to find events.`);
                 const completionOnly = args.done !== undefined && type === undefined && title === undefined && description === undefined
                     && color === undefined && priority === undefined && repeat === undefined && until === undefined && status === undefined
-                    && args.start === undefined && args.end === undefined && args.note_id === undefined && args.todo_id === undefined;
+                    && args.start === undefined && args.end === undefined && args.note_id === undefined && args.todo_id === undefined
+                    && args.moving === undefined && args.allowed_days === undefined && args.window_start === undefined && args.window_end === undefined;
                 if (event.status === 'committed' && !completionOnly) requireManage(ctx, 'Changing a committed task');
                 if (status === 'committed' && event.status !== 'committed') requireManage(ctx, 'Committing a task to a fixed time');
                 const times = eventTimes(args, event);
@@ -604,6 +706,7 @@ export const TOOLS = [
                     delete next.moves;
                     if (next.type === 'task' && next.repeat) next.completed = [];
                 }
+                applyMovingArgs(next, args);
                 if (next.type !== 'task') {
                     delete next.done;
                     delete next.completed;
@@ -621,15 +724,20 @@ export const TOOLS = [
                             if (!occurrence) throw new ToolError('Pass “occurrence” (YYYY-MM-DD) to mark one occurrence of a repeating task done or undone.');
                             const day = parseLocal(occurrence);
                             const movedDay = next.moves && next.moves[occurrence] ? startOfDay(parseLocal(next.moves[occurrence])) : day;
+                            const allowedToday = isMovingTask(next) ? nextAllowedDate(today, normalizeAllowedDays(next.allowedDays)) : today;
                             const from = new Date(Math.min(day, movedDay, today));
-                            const to = addDays(new Date(Math.max(day, movedDay, today)), 1);
+                            const to = addDays(new Date(Math.max(day, movedDay, today, allowedToday)), 1);
                             const found = expandEvents([next], from, to, today).find(o => o.key === occurrence);
                             if (!found) throw new ToolError(`This task has no occurrence on ${occurrence}.`);
                             next = setTaskDone(next, occurrence, args.done, found.start, found.end);
                         } else {
                             const { start } = eventBounds(next);
-                            const from = start < today ? startOfDay(start) : today;
-                            const to = addDays(start > today ? startOfDay(start) : today, 2);
+                            const startDay = startOfDay(start);
+                            const targetDay = isMovingTask(next)
+                                ? nextAllowedDate(startDay < today ? today : startDay, normalizeAllowedDays(next.allowedDays))
+                                : startDay;
+                            const from = startDay < targetDay ? startDay : targetDay;
+                            const to = addDays(startDay > targetDay ? startDay : targetDay, 2);
                             const found = expandEvents([next], from, to, today)[0];
                             next = setTaskDone(next, toYMD(start), args.done, found && found.start, found && found.end);
                             const synced = syncCompletionToNote(draft.notes, next, args.done);

@@ -8,7 +8,8 @@ export const CORE_SOURCES = ['js/calendar-core.js', 'js/tasks-core.js'];
 export const CORE_MODULE = 'functions/api/_lib/core.js';
 const CORE_EXPORTS = [
     'DAY_MS', 'toYMD', 'toHM', 'toLocalISO', 'parseLocal', 'startOfDay', 'addDays', 'daysBetween', 'eventBounds',
-    'REPEAT_FREQS', 'latestScheduledOccurrence', 'setTaskDone', 'expandEvents', 'resolveSchedule',
+    'REPEAT_FREQS', 'normalizeAllowedDays', 'normalizeTimeWindow', 'nextAllowedDate', 'isMovingTask',
+    'latestScheduledOccurrence', 'setTaskDone', 'expandEvents', 'resolveSchedule',
     'POMODORO_LABEL', 'TODO_NOTE_ID', 'DIARY_NOTE_ID', 'isDefaultNote', 'newDefaultNote', 'hasPomodoroLabel', 'pomodoroNotes', 'legacyTodoItems',
     'clearTask', 'setRepeat', 'setStatus', 'noteHeading', 'NOTE_PRIORITIES', 'PRIORITY_RANK', 'LABEL_COLOR_PALETTE',
     'normalizePriority', 'priorityRank', 'labelColorMap', 'effectiveNoteColor', 'noteColorToEventColor',

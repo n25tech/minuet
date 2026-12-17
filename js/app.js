@@ -47,11 +47,12 @@ function toast(lines, { action } = {}) {
 }
 
 /*
- * The app's features (Pomodoro, Notes, Calendar) and its settings are sections of one page, switched by
- * the URL hash (#/pomodoro, #/notes, #/calendar, #/settings). All of them stay in the DOM so the timer
- * keeps running while another feature is open. A "minuet:view" event announces each switch.
+ * The app's features (Pomodoro, Notes, Calendar), settings, and help are sections of one page,
+ * switched by the URL hash (#/pomodoro, #/notes, #/calendar, #/settings, #/help). All of them
+ * stay in the DOM so the timer keeps running while another feature is open. A "minuet:view"
+ * event announces each switch.
  */
-const APP_VIEWS = ["pomodoro", "notes", "calendar", "settings"];
+const APP_VIEWS = ["pomodoro", "notes", "calendar", "settings", "help"];
 
 function currentView() {
     const name = location.hash.replace(/^#\/?/, "");

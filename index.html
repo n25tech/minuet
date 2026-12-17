@@ -19,28 +19,28 @@
   <!-- Not deferred: sets the theme before the page is drawn. -->
   <script src="js/theme.js?v=2"></script>
   <script src="js/config.js?v=2" defer></script>
-  <script src="js/app.js?v=9" defer></script>
+  <script src="js/app.js?v=10" defer></script>
   <script src="js/update.js?v=1" defer></script>
   <script src="js/pomodoro.js?v=4" defer></script>
   <script src="js/ambient.js?v=1" defer></script>
   <script src="js/signin.js?v=7" defer></script>
   <script src="js/sync.js?v=6" defer></script>
-  <script src="js/calendar-core.js?v=3" defer></script>
-  <script src="js/tasks-core.js?v=6" defer></script>
+  <script src="js/calendar-core.js?v=4" defer></script>
+  <script src="js/tasks-core.js?v=7" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
   <script src="js/notebook.js?v=18" defer></script>
   <script src="js/todolist.js?v=10" defer></script>
   <script src="js/diary.js?v=2" defer></script>
-  <script src="js/calendar.js?v=8" defer></script>
+  <script src="js/calendar.js?v=10" defer></script>
   <script src="js/settings.js?v=3" defer></script>
   <link rel="stylesheet" href="assets/css/styles.css?v=10">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
   <link rel="stylesheet" href="assets/css/main_page.css?v=16">
   <link rel="stylesheet" href="assets/css/notebook.css?v=19">
-  <link rel="stylesheet" href="assets/css/calendar.css?v=10">
-  <link rel="stylesheet" href="assets/css/settings.css?v=2">
+  <link rel="stylesheet" href="assets/css/calendar.css?v=12">
+  <link rel="stylesheet" href="assets/css/settings.css?v=3">
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -72,6 +72,7 @@
           <a href="#/notes" data-nav="notes">Notes</a>
           <a href="#/calendar" data-nav="calendar">Calendar</a>
           <a href="#/settings" data-nav="settings" aria-label="Settings"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-text">Settings</span></a>
+          <a href="#/help" data-nav="help" aria-label="Help"><span class="nav-icon" aria-hidden="true">?</span><span class="nav-text">Help</span></a>
         </div>
         <div id="navbar-signin" class="navbar-signin">
           <button id="signin-toggle" class="signin-toggle" onclick="toggleSigninMenu()">Sign In ▾</button>
@@ -244,6 +245,49 @@
             </div>
           </div>
         </section>
+
+        <!-- HELP -->
+        <section class="view view-help" data-view="help" hidden>
+          <div class="panel help-card">
+            <h3>Pomodoro label</h3>
+            <p>The Pomodoro page's <strong>To-do list</strong> and <strong>Distraction diary</strong> are notes stored in your Notebook with the <code>pomodoro</code> label.</p>
+            <ul class="help-list">
+              <li>Add the <code>pomodoro</code> label to any other <strong>checklist</strong> to pick it in the Pomodoro page's To-do list switcher.</li>
+              <li>Add the <code>pomodoro</code> label to any <strong>plain text</strong> or <strong>Markdown</strong> note to pick it in the Distraction diary switcher.</li>
+              <li>Notes labelled <code>pomodoro</code> automatically get a green tint unless you choose a different card colour.</li>
+            </ul>
+          </div>
+
+          <div class="panel help-card">
+            <h3>Types of notes</h3>
+            <ul class="help-list">
+              <li><strong>Plain text:</strong> Fast, unformatted notes shown exactly as typed.</li>
+              <li><strong>Checklist:</strong> Interactive to-do items you can tick off, reorder by dragging or moving to the top, and link individually to the calendar.</li>
+              <li><strong>Markdown:</strong> Rich formatting (headings, lists, checkboxes, code blocks, links) with a formatting toolbar plus side-by-side or full preview.</li>
+            </ul>
+            <p>Use the note's options menu to convert between note types at any time (the default Pomodoro To-do list and Distraction diary stay a checklist and a text note).</p>
+          </div>
+
+          <div class="panel help-card">
+            <h3>Calendar item types</h3>
+            <ul class="help-list">
+              <li><strong>Event:</strong> A scheduled block of time (timed or all-day, one-off or repeating) with no completion checkbox.</li>
+              <li><strong>Fixed task (default):</strong> A completable task that stays on its scheduled date and time whether finished or not.</li>
+              <li><strong>Moving task:</strong> A completable task that rolls forward day by day until finished. You can restrict it to specific <strong>possible days</strong> of the week (it advances to the next allowed day on off-days) and an optional <strong>time window</strong> during which it can be completed.</li>
+              <li><strong>Suggested vs. Committed:</strong> Suggested items may share the same time slot and move if a committed item needs that slot; only one committed timed item can hold a given time.</li>
+            </ul>
+          </div>
+
+          <div class="panel help-card">
+            <h3>Linking notes and the calendar</h3>
+            <ul class="help-list">
+              <li>Click the calendar icon on any <strong>note</strong> or <strong>checklist item</strong> (or check <em>Add to calendar</em> on the Pomodoro page) to create a real calendar task or event linked back to it.</li>
+              <li>From the Calendar dialog, you can link any event or task to a note and use the <strong>label chips</strong> to filter the list of notes.</li>
+              <li>Linked items appear as clickable chips in Notes and Pomodoro, and display a note icon on the Calendar — open the calendar item and click <strong>Open note</strong> to jump straight to it, or unlink it without deleting either side.</li>
+              <li>For non-repeating tasks linked to a checklist item, ticking off the task on the Calendar or the item in Notes/Pomodoro stays in sync both ways.</li>
+            </ul>
+          </div>
+        </section>
       </main>
       <footer class="app-footer">
         <a href="https://n25tech.com" target="_blank" rel="noopener">Built by n25tech</a>
@@ -331,6 +375,27 @@
             <button type="button" id="event-link-open" class="quiet event-link-open">Open note</button>
             <button type="button" id="event-link-remove" class="icon-button event-link-remove" title="Unlink note" aria-label="Unlink note">×</button>
           </div>
+          <div class="field-row event-task-mode-row" id="event-task-mode-row" hidden>
+            <div id="event-task-mode" class="segmented" role="group" aria-label="Task schedule mode">
+              <button type="button" data-mode="fixed" aria-pressed="true">Fixed</button>
+              <button type="button" data-mode="moving" aria-pressed="false">Moving</button>
+            </div>
+            <span id="event-task-mode-hint" class="event-task-mode-hint">Stays on its scheduled date</span>
+          </div>
+          <div id="event-moving-options" class="event-moving-options" hidden>
+            <div class="field">
+              <span>Possible days</span>
+              <div id="event-allowed-days" class="day-pills" role="group" aria-label="Possible days of the week"></div>
+            </div>
+            <div class="field-row window-row">
+              <label class="field">Time window from (optional)
+                <input type="time" id="event-window-start">
+              </label>
+              <label class="field">To
+                <input type="time" id="event-window-end">
+              </label>
+            </div>
+          </div>
           <div class="field-row">
             <label class="check"><input type="checkbox" id="event-allday"> All day</label>
             <span class="spacer"></span>
@@ -367,9 +432,11 @@
             </label>
           </div>
           <div id="event-colors" class="swatches" role="group" aria-label="Colour"></div>
-          <label class="field" id="event-link-picker">Link to note (optional)
+          <div class="field event-link-picker" id="event-link-picker">
+            <label for="event-link-select">Link to note (optional)</label>
+            <div id="event-link-labels" class="chip-row event-link-labels" role="group" aria-label="Filter notes by label" hidden></div>
             <select id="event-link-select"></select>
-          </label>
+          </div>
           <textarea id="event-description" placeholder="Description" aria-label="Description"></textarea>
           <fieldset id="event-scope" class="scope" hidden>
             <legend id="event-scope-legend">This is a repeating event. Apply to</legend>

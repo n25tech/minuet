@@ -11,11 +11,26 @@ const EVENT_COLORS = ["green", "blue", "teal", "purple", "orange", "rose", "red"
 const CAL_PRIORITY_LABELS = { "": "None", low: "Low", medium: "Medium", high: "High" };
 const CALENDAR_VIEWS = ["month", "week", "day"];
 const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const WEEKDAY_FULL_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 const HOUR_HEIGHT = 48;   // px per hour in the week/day grid (matches --hour-height in calendar.css)
 const MAX_MONTH_CHIPS = 3;
 
 const formatTime = date => date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 const formatHour = hour => new Date(2000, 0, 1, hour).toLocaleTimeString([], { hour: "numeric" });
+
+function formatAllowedDays(days) {
+	const norm = normalizeAllowedDays(days);
+	if (!norm) return "";
+	if (norm.length === 5 && norm.every((d, i) => d === i + 1)) return "Weekdays (Mon–Fri)";
+	if (norm.length === 2 && norm[0] === 0 && norm[1] === 6) return "Weekends (Sat–Sun)";
+	return norm.map(d => WEEKDAY_NAMES[d]).join(", ");
+}
+
+function formatTimeWindow(win) {
+	const norm = normalizeTimeWindow(win);
+	if (!norm) return "";
+	return `${formatTime(parseLocal(`2000-01-01T${norm.start}`))} – ${formatTime(parseLocal(`2000-01-01T${norm.end}`))}`;
+}
 
 class CalendarView {
 	constructor() {
@@ -27,6 +42,9 @@ class CalendarView {
 		this.scrollTop = null;   // week/day scroll position, kept across redraws
 		this.editing = null;   // { event, key, start } while an existing event is open in the dialog
 		this.dialogLink = null;   // { noteId, itemId? } while the dialog is linked to a note/entry
+		this.dialogLinkLabel = null;   // active label filter in #event-link-picker, or null for all
+		this.dialogMoving = false;   // false = fixed task (default), true = moving task
+		this.dialogAllowedDays = new Set([0, 1, 2, 3, 4, 5, 6]);
 		this._migrating = false;
 		this.store = new SyncedList({
 			endpoint: "/api/storage/calendar",
@@ -258,6 +276,14 @@ class CalendarView {
 		const parts = [occurrence.title];
 		if (range) parts.push(range);
 		if (occurrence.priority) parts.push(`${CAL_PRIORITY_LABELS[occurrence.priority]} priority`);
+		if (isMovingTask(occurrence.event)) {
+			const movingParts = ["Moving task"];
+			const daysText = formatAllowedDays(occurrence.event.allowedDays);
+			if (daysText) movingParts.push(daysText);
+			const winText = formatTimeWindow(occurrence.event.window);
+			if (winText) movingParts.push(winText);
+			parts.push(movingParts.join(" · "));
+		}
 		if (occurrence.linked && !occurrence.linked.missing) parts.push(`Linked to: ${occurrence.linked.label}`);
 		if (occurrence.rolledOver) {
 			const original = parseLocal(occurrence.key).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
@@ -516,8 +542,12 @@ class CalendarView {
 		if (!event) return;
 		const today = startOfDay(new Date());
 		const { start, end } = eventBounds(event);
-		const rangeStart = start < today ? startOfDay(start) : today;
-		const rangeEnd = addDays(start > today ? startOfDay(start) : today, 2);
+		const startDay = startOfDay(start);
+		const targetDay = isMovingTask(event)
+			? nextAllowedDate(startDay < today ? today : startDay, normalizeAllowedDays(event.allowedDays))
+			: startDay;
+		const rangeStart = startDay < targetDay ? startDay : targetDay;
+		const rangeEnd = addDays(startDay > targetDay ? startDay : targetDay, 2);
 		const found = expandEvents([event], rangeStart, rangeEnd, today)[0];
 		if (found) {
 			this.editEvent(found);
@@ -542,9 +572,63 @@ class CalendarView {
 		const notes = typeof notebook !== "undefined" && notebook.store
 			? notebook.store.items.filter(note => !note.archived).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
 			: [];
+		const labelsByKey = new Map();
+		const counts = new Map();
+		for (const note of notes) {
+			const seen = new Set();
+			for (const raw of note.labels || []) {
+				const label = String(raw).trim();
+				const key = label.toLowerCase();
+				if (!key || seen.has(key)) continue;
+				seen.add(key);
+				if (!labelsByKey.has(key)) labelsByKey.set(key, label);
+				counts.set(key, (counts.get(key) || 0) + 1);
+			}
+		}
+		const labels = [...labelsByKey.values()].sort((a, b) => a.localeCompare(b));
+		if (this.dialogLinkLabel && !labelsByKey.has(this.dialogLinkLabel.toLowerCase())) {
+			this.dialogLinkLabel = null;
+		}
+		const labelRow = this._field("link-labels");
+		if (labelRow) {
+			if (labels.length) {
+				const colors = labelColorMap(notes);
+				const activeKey = this.dialogLinkLabel ? this.dialogLinkLabel.toLowerCase() : null;
+				labelRow.hidden = false;
+				labelRow.replaceChildren(
+					el("button", {
+						type: "button",
+						class: "chip small label-chip",
+						"aria-pressed": String(activeKey === null),
+						onclick: () => { this.dialogLinkLabel = null; this._populateLinkNotes(); },
+					}, "All", el("span", { class: "chip-count" }, String(notes.length))),
+					...labels.map(label => {
+						const key = label.toLowerCase();
+						const selected = activeKey === key;
+						return el("button", {
+							type: "button",
+							class: "chip small label-chip",
+							dataset: { labelColor: colors.get(key) || "default" },
+							"aria-pressed": String(selected),
+							onclick: () => {
+								this.dialogLinkLabel = selected ? null : label;
+								this._populateLinkNotes();
+							},
+						}, el("span", { class: "label-dot" }), label, el("span", { class: "chip-count" }, String(counts.get(key) || 0)));
+					}),
+				);
+			} else {
+				labelRow.hidden = true;
+				labelRow.replaceChildren();
+			}
+		}
+		const activeKey = this.dialogLinkLabel ? this.dialogLinkLabel.toLowerCase() : null;
+		const filtered = activeKey
+			? notes.filter(note => (note.labels || []).some(l => String(l).trim().toLowerCase() === activeKey))
+			: notes;
 		select.replaceChildren(
 			el("option", { value: "" }, "None"),
-			...notes.map(note => el("option", { value: note.id }, noteHeading(note))),
+			...filtered.map(note => el("option", { value: note.id }, noteHeading(note))),
 		);
 		select.value = "";
 	}
@@ -575,6 +659,15 @@ class CalendarView {
 		this.dialogColor = EVENT_COLORS.includes(event.color) ? event.color : this._fallbackColor(event.id);
 		this.dialogPriority = normalizePriority(event.priority);
 		this.dialogLink = calendarLinkOf(event);
+		this.dialogLinkLabel = null;
+		this.dialogMoving = isMovingTask(event);
+		const allowed = normalizeAllowedDays(event.allowedDays);
+		this.dialogAllowedDays = new Set(allowed || [0, 1, 2, 3, 4, 5, 6]);
+		const win = normalizeTimeWindow(event.window);
+		const winStart = this._field("window-start");
+		const winEnd = this._field("window-end");
+		if (winStart) winStart.value = win ? win.start : "";
+		if (winEnd) winEnd.value = win ? win.end : "";
 		this._populateLinkNotes();
 		this._field("title").value = event.title || "";
 		this._field("done").checked = editing ? !!editing.done : !!event.done;
@@ -624,6 +717,21 @@ class CalendarView {
 			button.setAttribute("aria-pressed", String(button.dataset.type === this.dialogType));
 		});
 		this._field("done-field").hidden = !(isTask && this.editing && (!this.editing.event.repeat || single));
+		const modeRow = this._field("task-mode-row");
+		if (modeRow) modeRow.hidden = !isTask;
+		const modeButtons = document.querySelectorAll("#event-task-mode button");
+		const activeMode = this.dialogMoving ? "moving" : "fixed";
+		(modeButtons.length ? modeButtons : (this._field("task-mode")?.children || [])).forEach(button => {
+			if (button && button.dataset) button.setAttribute("aria-pressed", String(button.dataset.mode === activeMode));
+		});
+		const modeHint = this._field("task-mode-hint");
+		if (modeHint) modeHint.textContent = this.dialogMoving ? "Rolls forward day by day until completed" : "Stays on its scheduled date";
+		const movingBox = this._field("moving-options");
+		if (movingBox) movingBox.hidden = !(isTask && this.dialogMoving);
+		const dayButtons = document.querySelectorAll("#event-allowed-days button");
+		(dayButtons.length ? dayButtons : (this._field("allowed-days")?.children || [])).forEach(button => {
+			if (button && button.dataset) button.setAttribute("aria-pressed", String(this.dialogAllowedDays.has(Number(button.dataset.day))));
+		});
 		this._field("start-time").hidden = allDay;
 		this._field("end-time").hidden = allDay;
 		this._field("end-field").hidden = isTask && allDay;
@@ -668,6 +776,30 @@ class CalendarView {
 				this._syncDialog();
 			});
 		});
+		const modeButtons = document.querySelectorAll("#event-task-mode button");
+		(modeButtons.length ? modeButtons : (this._field("task-mode")?.children || [])).forEach(button => {
+			if (button && button.addEventListener) {
+				button.addEventListener("click", () => {
+					this.dialogMoving = button.dataset.mode === "moving";
+					this._syncDialog();
+				});
+			}
+		});
+		const daysContainer = this._field("allowed-days");
+		if (daysContainer) {
+			daysContainer.replaceChildren(...WEEKDAY_NAMES.map((name, day) => el("button", {
+				type: "button",
+				class: "day-pill",
+				dataset: { day: String(day) },
+				"aria-label": WEEKDAY_FULL_NAMES[day],
+				"aria-pressed": "true",
+				onclick: () => {
+					if (this.dialogAllowedDays.has(day)) this.dialogAllowedDays.delete(day);
+					else this.dialogAllowedDays.add(day);
+					this._syncDialog();
+				},
+			}, name)));
+		}
 		this._field("allday").addEventListener("change", () => {
 			if (!this._field("allday").checked && this.dialogType === "task") {
 				this._field("end-date").value = this._field("start-date").value;
@@ -701,6 +833,8 @@ class CalendarView {
 		if (linkRemove) {
 			linkRemove.addEventListener("click", () => {
 				this.dialogLink = null;
+				this.dialogLinkLabel = null;
+				this._populateLinkNotes();
 				this._syncLinkUI();
 			});
 		}
@@ -752,6 +886,33 @@ class CalendarView {
 			this._showError("“Until” must be on or after the start date.");
 			return null;
 		}
+		const moving = type === "task" && this.dialogMoving;
+		let allowedDays = null;
+		let window = null;
+		if (moving) {
+			if (this.dialogAllowedDays.size === 0) {
+				this._showError("Choose at least one possible day for a moving task.");
+				return null;
+			}
+			allowedDays = normalizeAllowedDays([...this.dialogAllowedDays]);
+			const winStart = (this._field("window-start")?.value || "").trim();
+			const winEnd = (this._field("window-end")?.value || "").trim();
+			if ((winStart && !winEnd) || (!winStart && winEnd)) {
+				this._showError("Enter both a start and end time for the time window, or leave both blank.");
+				return null;
+			}
+			if (winStart && winEnd) {
+				window = normalizeTimeWindow({ start: winStart, end: winEnd });
+				if (!window) {
+					this._showError("The time window end must be after its start.");
+					return null;
+				}
+				if (!allDay && (startDate !== endDate || startTime < window.start || endTime > window.end)) {
+					this._showError("The task's scheduled time must fit inside its time window.");
+					return null;
+				}
+			}
+		}
 		return {
 			type,
 			title: this._field("title").value.trim(),
@@ -764,6 +925,9 @@ class CalendarView {
 			status: this._field("status").value === "committed" ? "committed" : "suggested",
 			repeat: freq ? { freq, until: until || null } : null,
 			done: this._field("done").checked,
+			moving,
+			allowedDays,
+			window,
 			link: this.dialogLink ? { ...this.dialogLink } : null,
 		};
 	}
@@ -780,12 +944,29 @@ class CalendarView {
 			if (item.type !== "task") {
 				delete item.done;
 				delete item.completed;
-			} else if (item.repeat) {
-				delete item.done;
-				if (!Array.isArray(item.completed)) item.completed = [];
+				delete item.moving;
+				delete item.allowedDays;
+				delete item.window;
 			} else {
-				delete item.completed;
-				delete item.moves;
+				if (item.moving === true) {
+					const normDays = normalizeAllowedDays(item.allowedDays);
+					if (normDays) item.allowedDays = normDays;
+					else delete item.allowedDays;
+					const normWin = normalizeTimeWindow(item.window);
+					if (normWin) item.window = normWin;
+					else delete item.window;
+				} else {
+					delete item.moving;
+					delete item.allowedDays;
+					delete item.window;
+				}
+				if (item.repeat) {
+					delete item.done;
+					if (!Array.isArray(item.completed)) item.completed = [];
+				} else {
+					delete item.completed;
+					delete item.moves;
+				}
 			}
 			return item;
 		};

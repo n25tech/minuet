@@ -1,5 +1,6 @@
-/* Settings: one readable column of cards on every screen size. */
-.view-settings {
+/* Settings & Help: one readable column of cards on every screen size. */
+.view-settings,
+.view-help {
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
@@ -13,11 +14,36 @@
   gap: 1.25rem;
 }
 
-.settings-card {
+.settings-card,
+.help-card {
   display: flex;
   flex-direction: column;
   gap: 0.75rem;
   min-width: 0;
+}
+
+.help-card > p {
+  margin: 0;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.help-list {
+  margin: 0;
+  padding-left: 1.2rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  color: var(--text-main);
+  line-height: 1.5;
+}
+
+.help-card code {
+  padding: 0.08rem 0.35rem;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background-color: var(--bg-subtle);
+  font-size: 0.85em;
 }
 
 /* Switches keep their own width rather than stretching across the card. */
