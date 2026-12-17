@@ -1,13 +1,11 @@
 /*
  * Notes: Keep-style cards. Each note is
- *   { id, type: "plain" | "list" | "markdown", title, text, items: [{ id, text, done, due?, calendar? }],
- *     color, labels: [..], pinned, archived?, due?, calendar?, createdAt, updatedAt }
+ *   { id, type: "plain" | "list" | "markdown", title, text, items: [{ id, text, done }],
+ *     color, labels: [..], pinned, archived?, createdAt, updatedAt }
  * A note is plain text, a checklist or Markdown, and can be switched between them (see noteKind
  * for notes stored as "text", from before Markdown notes were their own kind). A whole note, or a
- * single checklist entry, can be added to the calendar: calendar: true with
- * due: "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM", and optionally repeat: { freq }, status: "committed"
- * (otherwise suggested), and exdates / moves for single occurrences of a repeating one
- * (see calendar-core.js; calendar.js reads all of this from here).
+ * single checklist entry, can be linked to one or more real calendar events or tasks stored in
+ * calendar.js (`link: { noteId, itemId? }`).
  * Synced to the backend when signed in (see sync.js), stored in localStorage otherwise.
  *
  * Pinned notes appear in a section at the top, followed by a divider and the remaining notes.
@@ -79,21 +77,25 @@ function formatDue(due) {
 	return date.toLocaleString([], options);
 }
 
-// The task fields and helpers (clearTask, setRepeat, noteTasks, ...) live in tasks-core.js.
-const REPEAT_OPTIONS = [["", "Does not repeat"], ["daily", "Repeats daily"], ["weekly", "Repeats weekly"], ["monthly", "Repeats monthly"], ["yearly", "Repeats yearly"]];
-const STATUS_OPTIONS = [["", "Suggested (can be moved)"], ["committed", "Committed (fixed time)"]];
+// The linking and calendar helpers (linkedEventsFor, noteColorToEventColor, ...) live in tasks-core.js.
 
-/* When a note or entry is on the calendar, in a few words: "Tue, Nov 17, 3:00 PM · weekly · committed". */
-function taskSummary(source) {
-	const parts = [formatDue(source.due)];
-	if (source.repeat) parts.push(source.repeat.freq);
-	if (source.status === "committed") parts.push("committed");
-	return parts.join(" · ");
+function getCalendarView() {
+	return typeof globalThis !== "undefined" ? globalThis.calendarView : null;
 }
 
-function optionSelect(options, value, label, onchange) {
-	return el("select", { "aria-label": label, onchange: event => onchange(event.target.value) },
-		options.map(([optionValue, text]) => el("option", { value: optionValue, selected: optionValue === value }, text)));
+function calendarEvents() {
+	const cal = getCalendarView();
+	return cal && cal.store && Array.isArray(cal.store.items) ? cal.store.items : [];
+}
+
+/* When a calendar event/task (or legacy due entry) occurs, in a few words: "Tue, Nov 17, 3:00 PM · weekly · committed". */
+function taskSummary(source) {
+	const when = source && (source.start || source.due);
+	if (!when) return "";
+	const parts = [formatDue(when)];
+	if (source.repeat && source.repeat.freq) parts.push(source.repeat.freq);
+	if (source.status === "committed") parts.push("committed");
+	return parts.join(" · ");
 }
 
 function noteMatches(note, query) {
@@ -257,6 +259,17 @@ class Notebook {
 			if (!this.draft || this.store.doc.status !== "synced") return;
 			const edited = this._part("edited");
 			if (edited && edited.textContent === "Saved offline · will sync") edited.textContent = "Saved";
+		});
+		document.addEventListener("minuet:calendar", () => {
+			this.render();
+			if (this.draft) {
+				this._renderCalendarLinks();
+				if (this.draft.type === "list") {
+					const active = typeof document !== "undefined" ? document.activeElement : null;
+					const inItems = active && typeof active.closest === "function" && active.closest("#note-items");
+					if (!inItems) this._renderItems();
+				}
+			}
 		});
 		this.store.init();
 		this.render();
@@ -428,15 +441,45 @@ class Notebook {
 		});
 	}
 
-	/* Tick or untick one entry of a checklist note. */
+	/* Tick or untick one entry of a checklist note, syncing any linked non-repeating calendar tasks. */
 	toggleItem(noteId, itemId) {
 		const note = this.store.get(noteId);
 		if (!note) return;
-		const items = (note.items || []).map(item => item.id === itemId ? { ...item, done: !item.done } : item);
-		return this.store.upsert({ ...note, items });
+		let nextDone = null;
+		const items = (note.items || []).map(item => {
+			if (item.id !== itemId) return item;
+			nextDone = !item.done;
+			return { ...item, done: nextDone };
+		});
+		const extra = nextDone && note.current === itemId ? { current: null } : {};
+		const saving = this.store.upsert({ ...note, items, ...extra });
+		const cal = getCalendarView();
+		if (nextDone !== null && cal && typeof cal.syncChecklistItemDone === "function") {
+			cal.syncChecklistItemDone(noteId, itemId, nextDone);
+		}
+		return saving;
 	}
 
-	/* Everything the notes put on the calendar, as calendar tasks (see noteTasks in tasks-core.js). */
+	/* Keep an open note editor draft's checklist completion states in sync when changed from the calendar. */
+	syncDraftFromStore(noteId) {
+		if (!this.draft || this.draft.id !== noteId) return;
+		const stored = this.store.get(noteId);
+		if (!stored || stored.type !== "list") return;
+		const doneById = new Map((stored.items || []).map(item => [item.id, !!item.done]));
+		let changed = false;
+		for (const item of this.draft.items || []) {
+			if (doneById.has(item.id) && !!item.done !== doneById.get(item.id)) {
+				item.done = doneById.get(item.id);
+				changed = true;
+			}
+		}
+		if (changed) {
+			this.lastSaved = JSON.stringify(this._normalized(this.draft));
+			this._renderItems();
+		}
+	}
+
+	/* Everything the notes put on the calendar via legacy fields (empty once migrated). */
 	calendarEntries(notes = this.store.items) {
 		return noteTasks(notes);
 	}
@@ -571,15 +614,22 @@ class Notebook {
 			const doneCount = (note.items || []).length - open.length;
 			const shown = open.slice(0, 8);
 			if (shown.length) {
-				card.append(el("ul", { class: "note-card-items" }, shown.map(item => el("li", {},
-					el("input", {
-						type: "checkbox",
-						"aria-label": item.text,
-						onclick: event => event.stopPropagation(),
-						onchange: () => this.toggleItem(note.id, item.id),
-					}),
-					el("span", {}, item.text,
-						item.calendar && item.due ? el("small", { class: "note-due" }, icon("calendar", 12), taskSummary(item)) : null)))));
+				const events = calendarEvents();
+				card.append(el("ul", { class: "note-card-items" }, shown.map(item => {
+					const linked = linkedEventsFor(events, note.id, item.id);
+					const summary = linked.length
+						? taskSummary(linked[0]) + (linked.length > 1 ? ` +${linked.length - 1}` : "")
+						: (item.calendar && item.due ? taskSummary(item) : "");
+					return el("li", {},
+						el("input", {
+							type: "checkbox",
+							"aria-label": item.text,
+							onclick: event => event.stopPropagation(),
+							onchange: () => this.toggleItem(note.id, item.id),
+						}),
+						el("span", {}, item.text,
+							summary ? el("small", { class: "note-due" }, icon("calendar", 12), summary) : null));
+				})));
 			}
 			const more = [];
 			if (open.length > shown.length) more.push(`${open.length - shown.length} more`);
@@ -599,7 +649,21 @@ class Notebook {
 		const chips = [];
 		const prioChip = this._priorityChip(prio);
 		if (prioChip) chips.push(prioChip);
-		if (note.calendar && note.due) chips.push(el("span", { class: "chip small" }, icon("calendar", 12), taskSummary(note)));
+		const noteLinks = linkedEventsFor(calendarEvents(), note.id);
+		for (const ev of noteLinks) {
+			const label = ev.title && ev.title !== noteHeading(note) ? `${ev.title} · ${taskSummary(ev)}` : taskSummary(ev);
+			chips.push(el("button", {
+				type: "button",
+				class: "chip small note-cal-chip",
+				title: "Edit linked calendar item",
+				onclick: event => {
+					event.stopPropagation();
+					const cal = getCalendarView();
+					if (cal && typeof cal.editEventById === "function") cal.editEventById(ev.id);
+				},
+			}, icon("calendar", 12), label));
+		}
+		if (!noteLinks.length && note.calendar && note.due) chips.push(el("span", { class: "chip small" }, icon("calendar", 12), taskSummary(note)));
 		chips.push(...(note.labels || []).map(label => this._labelChip(label, colors)));
 		if (chips.length) card.append(el("div", { class: "note-card-labels" }, chips));
 		return card;
@@ -619,9 +683,19 @@ class Notebook {
 	}
 
 	/* Switch to the Notes page and open a note there (used by the calendar). */
-	show(id) {
+	show(id, itemId = null) {
+		const note = this.store.get(id);
+		if (note && !!note.archived !== this.archived) this.setView(!!note.archived);
 		location.hash = "#/notes";
 		this.open(id);
+		if (itemId) {
+			const row = this._part("items")?.querySelector?.(`.note-item[data-item-id="${itemId}"]`);
+			if (row) {
+				row.classList.add("linked-highlight");
+				setTimeout(() => row.classList.remove("linked-highlight"), 2500);
+			}
+			this._focusItem(itemId);
+		}
 	}
 
 	_part(id) {
@@ -704,12 +778,7 @@ class Notebook {
 		pin.title = draft.pinned ? "Unpin note" : "Pin note";
 		pin.setAttribute("aria-label", pin.title);
 
-		this._part("when").hidden = !draft.calendar;
-		const [date = "", time = ""] = (draft.due || "").split("T");
-		this._part("date").value = date;
-		this._part("time").value = time;
-		this._part("repeat").value = (draft.repeat && draft.repeat.freq) || "";
-		this._part("status").value = draft.status === "committed" ? "committed" : "";
+		this._renderCalendarLinks();
 		const draftChips = [];
 		if (draft.archived) draftChips.push(el("span", { class: "chip small archived-chip" }, icon("archive", 12), "Archived"));
 		const draftPrio = this._priorityChip(prio);
@@ -733,7 +802,12 @@ class Notebook {
 			button.hidden = kind === draft.type || (fixed && (isList || kind === "list"));
 			button.replaceChildren(icon(KIND_ICONS[kind]), KIND_LABELS[kind]);
 		}
-		this._part("toggle-calendar").replaceChildren(icon("calendar"), draft.calendar ? "Remove note from calendar" : "Add note to calendar");
+		this._part("toggle-calendar").replaceChildren(icon("calendar"), "Add to calendar");
+		const calButton = this._part("calendar-button");
+		if (calButton) {
+			const hasLinks = linkedEventsFor(calendarEvents(), draft.id).length > 0;
+			calButton.setAttribute("aria-pressed", String(hasLinks));
+		}
 		const archiveButton = this._part("archive-button");
 		if (archiveButton) {
 			const archived = !!draft.archived;
@@ -750,6 +824,80 @@ class Notebook {
 		});
 		this._autosize();
 		this._scheduleAutosave();
+	}
+
+	_renderCalendarLinks() {
+		const container = this._part("calendar-links");
+		if (!container || !this.draft) return;
+		const links = linkedEventsFor(calendarEvents(), this.draft.id);
+		if (!links.length) {
+			container.hidden = true;
+			container.replaceChildren();
+			return;
+		}
+		const heading = noteHeading(this.draft);
+		container.hidden = false;
+		container.replaceChildren(...links.map(ev => {
+			const isDone = ev.type === "task" && !ev.repeat && !!ev.done;
+			const summary = taskSummary(ev);
+			const text = ev.title && ev.title !== heading ? `${ev.title} · ${summary}` : summary;
+			return el("button", {
+				type: "button",
+				class: "note-calendar-chip" + (isDone ? " complete" : ""),
+				title: "Edit linked calendar item",
+				onclick: () => {
+					const cal = getCalendarView();
+					if (cal && typeof cal.editEventById === "function") cal.editEventById(ev.id);
+				},
+			}, icon("calendar", 13), el("span", {}, text));
+		}));
+	}
+
+	_addNoteToCalendar() {
+		if (!this.draft) return;
+		const normalized = this._normalized(this.draft);
+		if (isBlankNote(normalized) && !isDefaultNote(this.draft)) {
+			if (typeof toast === "function") toast(["Add a title or content to the note first."]);
+			this._part("title").focus();
+			return;
+		}
+		this._autosave();
+		const color = noteColorToEventColor(this.noteColor(this.draft));
+		const cal = getCalendarView();
+		if (cal && typeof cal.newLinkedItem === "function") {
+			cal.newLinkedItem({ noteId: this.draft.id }, {
+				type: "task",
+				title: noteHeading(this.draft),
+				priority: this.draft.priority,
+				color,
+			});
+		}
+	}
+
+	_openItemCalendar(item, forceNew = false) {
+		if (!this.draft) return;
+		if (!item.text || !item.text.trim()) {
+			if (typeof toast === "function") toast(["Enter text for this item first."]);
+			this._focusItem(item.id);
+			return;
+		}
+		this._autosave();
+		const cal = getCalendarView();
+		const existing = linkedEventsFor(calendarEvents(), this.draft.id, item.id);
+		if (!forceNew && existing.length) {
+			if (cal && typeof cal.editEventById === "function") cal.editEventById(existing[0].id);
+			return;
+		}
+		const color = noteColorToEventColor(this.noteColor(this.draft));
+		if (cal && typeof cal.newLinkedItem === "function") {
+			cal.newLinkedItem({ noteId: this.draft.id, itemId: item.id }, {
+				type: "task",
+				title: item.text.trim(),
+				priority: this.draft.priority,
+				color,
+				done: !!item.done,
+			});
+		}
 	}
 
 	_renderPreview(force = false) {
@@ -979,7 +1127,8 @@ class Notebook {
 				}
 			},
 		});
-		const calendarLabel = item.calendar ? "Remove entry from calendar" : "Add entry to calendar";
+		const linked = linkedEventsFor(calendarEvents(), this.draft.id, item.id);
+		const calendarLabel = linked.length ? "Edit linked calendar item" : "Add entry to calendar";
 		const dragHandle = groupLength > 1 ? el("button", {
 			type: "button",
 			class: "icon-button note-item-drag",
@@ -1014,27 +1163,25 @@ class Notebook {
 					type: "checkbox",
 					checked: !!item.done,
 					"aria-label": "Ticked",
-					onchange: event => { item.done = event.target.checked; this._renderItems(); },
+					onchange: event => {
+						item.done = event.target.checked;
+						this._renderItems();
+						this._scheduleAutosave();
+						const cal = getCalendarView();
+						if (cal && typeof cal.syncChecklistItemDone === "function") {
+							cal.syncChecklistItemDone(this.draft.id, item.id, item.done);
+						}
+					},
 				}),
 				input,
 				moveTopButton,
 				el("button", {
 					type: "button",
 					class: "icon-button note-item-calendar",
-					"aria-pressed": String(!!item.calendar),
+					"aria-pressed": String(linked.length > 0),
 					title: calendarLabel,
 					"aria-label": calendarLabel,
-					onclick: () => {
-						if (item.calendar) {
-							clearTask(item);
-						} else {
-							item.calendar = true;
-							item.due = item.due || toYMD(new Date());
-						}
-						this._renderItems();
-						this._scheduleAutosave();
-						this._focusItem(item.id);
-					},
+					onclick: () => this._openItemCalendar(item, false),
 				}, icon("calendar", 16)),
 				el("button", {
 					type: "button", class: "icon-button note-item-remove", title: "Delete entry", "aria-label": "Delete entry",
@@ -1045,17 +1192,29 @@ class Notebook {
 					},
 				}, icon("close", 16))));
 		if (dragHandle) dragHandle.addEventListener("pointerdown", event => this._startItemDrag(event, row, item));
-		// The date and time only appear once the entry is on the calendar.
-		if (item.calendar) {
-			const [dueDate = "", dueTime = ""] = (item.due || "").split("T");
-			const date = el("input", { type: "date", value: dueDate, "aria-label": "Date" });
-			const time = el("input", { type: "time", value: dueTime, "aria-label": "Time (optional)" });
-			const update = () => { item.due = composeDue(date.value, time.value); };
-			date.addEventListener("input", update);
-			time.addEventListener("input", update);
-			row.append(el("div", { class: "note-item-when" }, icon("calendar", 14), date, time,
-				optionSelect(REPEAT_OPTIONS, (item.repeat && item.repeat.freq) || "", "Repeat", freq => setRepeat(item, freq)),
-				optionSelect(STATUS_OPTIONS, item.status === "committed" ? "committed" : "", "Suggested or committed", status => setStatus(item, status))));
+		if (linked.length) {
+			row.append(el("div", { class: "note-item-links" },
+				...linked.map(ev => {
+					const isDone = ev.type === "task" && !ev.repeat && !!ev.done;
+					const summary = taskSummary(ev);
+					const text = ev.title && ev.title !== item.text.trim() ? `${ev.title} · ${summary}` : summary;
+					return el("button", {
+						type: "button",
+						class: "note-item-link-chip" + (isDone ? " complete" : ""),
+						title: "Edit linked calendar item",
+						onclick: () => {
+							const cal = getCalendarView();
+							if (cal && typeof cal.editEventById === "function") cal.editEventById(ev.id);
+						},
+					}, icon("calendar", 12), el("span", {}, text));
+				}),
+				el("button", {
+					type: "button",
+					class: "note-item-link-add",
+					title: "Add another calendar task or event",
+					"aria-label": "Add another calendar task or event",
+					onclick: () => this._openItemCalendar(item, true),
+				}, "+")));
 		}
 		return row;
 	}
@@ -1102,9 +1261,9 @@ class Notebook {
 		this._part("color-button").append(icon("palette", 20));
 		this._part("priority-button").append(icon("flag", 20));
 		this._part("label-button").append(icon("label", 20));
+		const calButton = this._part("calendar-button");
+		if (calButton) calButton.append(icon("calendar", 20));
 		this._part("settings").append(icon("more", 20));
-		this._part("when-remove").append(icon("close", 16));
-		this._part("when").prepend(icon("calendar", 16));
 		this._part("panel-colors").replaceChildren(...NOTE_COLORS.map(color => el("button", {
 			type: "button",
 			class: "swatch",
@@ -1164,19 +1323,6 @@ class Notebook {
 			if (this.draft.pinned) delete this.draft.archived;
 			this._renderDraft();
 		});
-		const updateDue = () => { this.draft.due = composeDue(this._part("date").value, this._part("time").value); };
-		this._part("date").addEventListener("input", updateDue);
-		this._part("time").addEventListener("input", updateDue);
-		this._part("repeat").addEventListener("change", event => setRepeat(this.draft, event.target.value));
-		this._part("status").addEventListener("change", event => setStatus(this.draft, event.target.value));
-		const setCalendar = on => {
-			this.draft.calendar = on;
-			if (on) this.draft.due = this.draft.due || toYMD(new Date());
-			else clearTask(this.draft);
-			this._renderDraft();
-			if (on) this._part("date").focus();
-		};
-		this._part("when-remove").addEventListener("click", () => setCalendar(false));
 
 		// Bottom bar: colour, priority and label panels, and the options menu.
 		const togglePanel = id => {
@@ -1191,6 +1337,8 @@ class Notebook {
 		this._part("color-button").addEventListener("click", () => togglePanel("panel-colors"));
 		this._part("priority-button").addEventListener("click", () => togglePanel("panel-priority"));
 		this._part("label-button").addEventListener("click", () => togglePanel("panel-labels"));
+		const calBtn = this._part("calendar-button");
+		if (calBtn) calBtn.addEventListener("click", () => this._addNoteToCalendar());
 		const archiveButton = this._part("archive-button");
 		if (archiveButton) archiveButton.addEventListener("click", () => this._toggleArchiveDraft());
 		const menu = this._part("menu");
@@ -1203,7 +1351,7 @@ class Notebook {
 			setMenu(menu.hidden);
 		});
 		for (const kind of Object.keys(KIND_LABELS)) this._part(`to-${kind}`).addEventListener("click", () => this._convert(kind));
-		this._part("toggle-calendar").addEventListener("click", () => setCalendar(!this.draft.calendar));
+		this._part("toggle-calendar").addEventListener("click", () => this._addNoteToCalendar());
 		this._part("delete").addEventListener("click", () => {
 			const id = this.draft.id;
 			this.draft = null;
@@ -1536,3 +1684,4 @@ class Notebook {
 }
 
 const notebook = new Notebook().init();
+globalThis.notebook = notebook;

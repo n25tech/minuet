@@ -11,7 +11,9 @@ const CORE_EXPORTS = [
     'REPEAT_FREQS', 'latestScheduledOccurrence', 'setTaskDone', 'expandEvents', 'resolveSchedule',
     'POMODORO_LABEL', 'TODO_NOTE_ID', 'DIARY_NOTE_ID', 'isDefaultNote', 'newDefaultNote', 'hasPomodoroLabel', 'pomodoroNotes', 'legacyTodoItems',
     'clearTask', 'setRepeat', 'setStatus', 'noteHeading', 'NOTE_PRIORITIES', 'PRIORITY_RANK', 'LABEL_COLOR_PALETTE',
-    'normalizePriority', 'priorityRank', 'labelColorMap', 'effectiveNoteColor', 'noteTasks', 'settleTasks',
+    'normalizePriority', 'priorityRank', 'labelColorMap', 'effectiveNoteColor', 'noteColorToEventColor',
+    'calendarLinkOf', 'linkedEventsFor', 'allLinkedEventsForNote', 'linkedTaskFromDue', 'migrateLegacyNoteTasks',
+    'syncCompletionToNote', 'syncCompletionToEvents', 'noteTasks', 'settleTasks',
 ];
 
 // Browser bundles of npm libraries (and the code using them), for the app's plain scripts.

@@ -174,10 +174,17 @@
   background-color: var(--bg-hover);
 }
 
-.cal-chip > span:not(.cal-dot):not(.cal-prio-dot) {
+.cal-chip > span:not(.cal-dot):not(.cal-prio-dot):not(.cal-link-icon) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.cal-link-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  opacity: 0.8;
 }
 
 .cal-chip.solid {
@@ -562,6 +569,60 @@
 .event-dialog .dialog-note {
   margin: -0.25rem 0 0;
   font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+.event-link-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background-color: var(--bg-subtle);
+  font-size: 0.85rem;
+}
+
+.event-link-bar[hidden] {
+  display: none;
+}
+
+.event-link-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-main);
+}
+
+.event-link-label svg {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.event-link-label.missing {
+  color: var(--text-muted);
+  font-style: italic;
+}
+
+.event-link-open {
+  flex: none;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--btn-primary-strong);
+}
+
+.event-link-remove {
+  flex: none;
+  width: 1.5rem;
+  height: 1.5rem;
+  font-size: 1rem;
+  line-height: 1;
   color: var(--text-muted);
 }
 

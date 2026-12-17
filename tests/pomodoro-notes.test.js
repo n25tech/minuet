@@ -32,21 +32,26 @@ function load(notes, saved = {}) {
             return Promise.resolve();
         },
     };
-    const settled = [];
+    const addedTasks = [];
+    const syncedDone = [];
     const sandbox = {
         console, JSON, Date, Math, Number, String,
-        crypto: { randomUUID: () => `new-${settled.length}` },
+        crypto: { randomUUID: () => `new-${addedTasks.length}` },
         localStorage: { getItem: k => local.get(k) ?? null, setItem: (k, v) => local.set(k, v), removeItem: k => local.delete(k) },
         document: { getElementById: id => elements[id] ?? null, addEventListener() {} },
         el: (tag, props = {}, ...children) => ({ tag, ...props, children: children.flat() }),
-        settleSchedule: ids => settled.push(...ids),
-        calendarView: {},
+        settleSchedule: () => {},
+        calendarView: {
+            store: { items: [] },
+            addLinkedTask: (link, opts) => { addedTasks.push({ link, ...opts }); },
+            syncChecklistItemDone: (noteId, itemId, done) => { syncedDone.push({ noteId, itemId, done }); },
+        },
     };
     vm.createContext(sandbox);
     vm.runInContext(source('calendar-core.js') + source('tasks-core.js')
         + '\nconst notebook = { store: globalThis.__store, defaultNote: id => globalThis.__store.get(id) || newDefaultNote(id) };\n'
         + source('todolist.js') + '\nglobalThis.api = { todoList, pomodoroNotes, noteTasks, labelColorMap, effectiveNoteColor, normalizePriority, priorityRank };', Object.assign(sandbox, { __store: store }));
-    return { ...sandbox.api, store, elements, local, settled };
+    return { ...sandbox.api, store, elements, local, addedTasks, syncedDone };
 }
 
 const todo = (items = [], extra = {}) => ({ id: 'pomodoro-todo', type: 'list', title: 'To-do list', labels: ['pomodoro'], items, ...extra });
@@ -87,7 +92,20 @@ test('the to-do panel shows the picked pomodoro checklist and adds to it', async
     await p.todoList.addItem();
     assert.deepStrictEqual(plain(p.store.get('work').items.map(i => i.text)), ['w1', 'w2']);
     assert.deepStrictEqual(plain(p.store.get('pomodoro-todo').items.map(i => i.text)), ['t1']);
-    assert.deepStrictEqual(plain(p.settled), ['item:work:new-0']);
+    assert.deepStrictEqual(plain(p.addedTasks), []);
+
+    // Checking "Add to calendar" creates a real linked calendar task instead of storing calendar fields on the item.
+    p.elements['new-item-input'].value = 'w3';
+    p.elements['new-item-calendar'].checked = true;
+    p.elements['new-item-date'].value = '2030-03-12';
+    p.elements['new-item-time'].value = '14:30';
+    await p.todoList.addItem();
+    const w3 = p.store.get('work').items.find(i => i.text === 'w3');
+    assert.strictEqual(w3.calendar, undefined);
+    assert.strictEqual(w3.due, undefined);
+    assert.strictEqual(p.addedTasks.length, 1);
+    assert.deepStrictEqual(plain(p.addedTasks[0].link), { noteId: 'work', itemId: w3.id });
+    assert.strictEqual(p.addedTasks[0].due, '2030-03-12T14:30');
 });
 
 test('a checklist that loses its label falls back to the default one, and one list hides the picker', () => {
@@ -149,12 +167,13 @@ test('labelColorMap assigns pomodoro green and distinct colours for up to 7 labe
     );
 });
 
-test('ticking off the to-do being worked on clears it', async () => {
+test('ticking off the to-do being worked on clears it and syncs completion to linked calendar tasks', async () => {
     const p = load([todo([], {}), { id: 'work', type: 'list', title: 'Work', labels: ['pomodoro'], items: [entry('w1')], current: 'w1' }],
         { pomodoro_list: 'work' });
     await p.todoList.toggleComplete('w1');
     assert.equal(p.store.get('work').current, null);
     assert.equal(p.store.get('work').items[0].done, true);
+    assert.deepStrictEqual(plain(p.syncedDone), [{ noteId: 'work', itemId: 'w1', done: true }]);
 });
 
 test('archived notes are excluded from pomodoroNotes and calendar noteTasks', () => {
