@@ -132,8 +132,8 @@ test('Completion syncs bidirectionally between checklist items and linked non-re
         },
     ];
     const events = [
-        { id: 't1', type: 'task', title: 'Ship release', allDay: true, start: '2026-12-01', end: '2026-12-01', done: false, link: { noteId: 'pomodoro-todo', itemId: 'i1' } },
-        { id: 't2', type: 'task', title: 'Daily standup', allDay: true, start: '2026-12-01', end: '2026-12-01', repeat: { freq: 'daily', until: null }, completed: [], link: { noteId: 'pomodoro-todo', itemId: 'i2' } },
+        { id: 't1', type: 'task', moving: true, title: 'Ship release', allDay: true, start: '2026-12-01', end: '2026-12-01', done: false, link: { noteId: 'pomodoro-todo', itemId: 'i1' } },
+        { id: 't2', type: 'task', moving: true, title: 'Daily standup', allDay: true, start: '2026-12-01', end: '2026-12-01', repeat: { freq: 'daily', until: null }, completed: [], link: { noteId: 'pomodoro-todo', itemId: 'i2' } },
         { id: 'e1', type: 'event', title: 'Release party', allDay: true, start: '2026-12-05', end: '2026-12-05', link: { noteId: 'pomodoro-todo', itemId: 'i1' } },
     ];
 
@@ -215,7 +215,9 @@ test('Browser UI: notebook.js and calendar.js create real linked calendar tasks,
     const calIds = [
         'calendar-root', 'event-dialog', 'event-form', 'event-type', 'event-done-field', 'event-done',
         'event-title', 'event-rescheduled', 'event-link-bar', 'event-link-label', 'event-link-open', 'event-link-remove',
-        'event-link-picker', 'event-link-select', 'event-allday', 'event-status', 'event-start-label',
+        'event-link-picker', 'event-link-labels', 'event-link-select', 'event-task-mode-row', 'event-task-mode',
+        'event-task-mode-hint', 'event-moving-options', 'event-allowed-days', 'event-window-start', 'event-window-end',
+        'event-allday', 'event-status', 'event-start-label',
         'event-start-date', 'event-start-time', 'event-end-field', 'event-end-date', 'event-end-time',
         'event-repeat', 'event-until-field', 'event-until', 'event-priority', 'event-colors', 'event-description',
         'event-scope', 'event-scope-legend', 'event-scope-this', 'event-scope-all', 'event-error',
@@ -228,14 +230,18 @@ test('Browser UI: notebook.js and calendar.js create real linked calendar tasks,
     elements['event-scope'].querySelector = () => scopeThis;
     elements['event-dialog'].querySelector = sel => sel.includes('event-scope') ? scopeThis : null;
     elements['event-repeat'].closest = () => makeNode('div');
+    const fixedModeBtn = makeNode('button', { dataset: { mode: 'fixed' } });
+    const movingModeBtn = makeNode('button', { dataset: { mode: 'moving' } });
+    elements['event-task-mode'].append(fixedModeBtn, movingModeBtn);
 
     const docListeners = {};
     let uuid = 0;
     const initialNotes = [
         { id: 'pomodoro-todo', type: 'list', title: 'To-do list', labels: ['pomodoro'], items: [{ id: 'i1', text: 'Buy coffee', done: false }], updatedAt: 10 },
         { id: 'pomodoro-diary', type: 'text', title: 'Distraction diary', labels: ['pomodoro'], text: '', updatedAt: 10 },
-        { id: 'n1', type: 'plain', title: 'Trip plan', text: 'Book hotel', color: 'teal', priority: 'high', labels: [], updatedAt: 20 },
-        { id: 'legacy', type: 'plain', title: 'Legacy scheduled', text: 'Old format', labels: [], calendar: true, due: '2030-06-01', updatedAt: 15 },
+        { id: 'n1', type: 'plain', title: 'Trip plan', text: 'Book hotel', color: 'teal', priority: 'high', labels: ['travel'], updatedAt: 20 },
+        { id: 'legacy', type: 'plain', title: 'Legacy scheduled', text: 'Old format', labels: ['work'], calendar: true, due: '2030-06-01', updatedAt: 15 },
+        { id: 'archived-note', type: 'plain', title: 'Old archive', text: 'Hidden', labels: ['archived-only'], archived: true, updatedAt: 5 },
     ];
     const initialEvents = [];
 
@@ -357,6 +363,80 @@ test('Browser UI: notebook.js and calendar.js create real linked calendar tasks,
     assert.strictEqual(elements['event-link-bar'].hidden, true);
     elements['event-form'].dispatch('submit', { preventDefault() {} });
     assert.strictEqual(calendarView.store.get(createdNoteTask.id).link, undefined);
+
+    // 5. Linking from the calendar dialog shows label filter chips (excluding archived-only labels) and filters options.
+    calendarView.newTask(new Date(2030, 5, 10), true);
+    assert.strictEqual(elements['event-link-picker'].hidden, false);
+    assert.strictEqual(elements['event-link-labels'].hidden, false);
+    const chipTexts = elements['event-link-labels'].children.map(btn => btn.children.filter(c => typeof c === 'string').join(''));
+    assert.deepStrictEqual(plain(chipTexts), ['All', 'pomodoro', 'travel', 'work']);
+    const allOptions = () => elements['event-link-select'].children.map(opt => opt.getAttribute('value') || '');
+    assert.strictEqual(allOptions()[0], '');
+    assert.deepStrictEqual(plain(allOptions().slice(1).sort()), ['legacy', 'n1', 'pomodoro-diary', 'pomodoro-todo']);
+
+    // Clicking the "travel" label chip filters the note dropdown to only travel-labelled notes.
+    const travelChip = elements['event-link-labels'].children[2];
+    travelChip.dispatch('click');
+    assert.strictEqual(calendarView.dialogLinkLabel, 'travel');
+    assert.deepStrictEqual(plain(allOptions()), ['', 'n1']);
+    assert.strictEqual(elements['event-link-labels'].children[2].getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(elements['event-link-labels'].children[0].getAttribute('aria-pressed'), 'false');
+
+    // Clicking the active "travel" chip again (or "All") clears the filter and restores all active notes.
+    elements['event-link-labels'].children[2].dispatch('click');
+    assert.strictEqual(calendarView.dialogLinkLabel, null);
+    assert.deepStrictEqual(plain(allOptions().slice(1).sort()), ['legacy', 'n1', 'pomodoro-diary', 'pomodoro-todo']);
+
+    // Filter to "pomodoro" and pick "To-do list" to link it.
+    elements['event-link-labels'].children[1].dispatch('click');
+    assert.deepStrictEqual(plain(allOptions()), ['', 'pomodoro-todo', 'pomodoro-diary']);
+    elements['event-link-select'].value = 'pomodoro-todo';
+    elements['event-link-select'].dispatch('change');
+    assert.deepStrictEqual(plain(calendarView.dialogLink), { noteId: 'pomodoro-todo' });
+    assert.strictEqual(elements['event-link-picker'].hidden, true);
+    assert.strictEqual(elements['event-link-bar'].hidden, false);
+
+    // 6. Task defaults to Fixed; toggling to Moving reveals allowed days + time window and saves cleanly.
+    assert.strictEqual(calendarView.dialogMoving, false);
+    assert.strictEqual(elements['event-task-mode-row'].hidden, false);
+    assert.strictEqual(elements['event-moving-options'].hidden, true);
+    movingModeBtn.dispatch('click');
+    assert.strictEqual(calendarView.dialogMoving, true);
+    assert.strictEqual(elements['event-moving-options'].hidden, false);
+    // Toggle off Sun (0) and Sat (6) -> Mon–Fri, and set window 09:00–17:00.
+    elements['event-allowed-days'].children[0].dispatch('click');
+    elements['event-allowed-days'].children[6].dispatch('click');
+    elements['event-window-start'].value = '09:00';
+    elements['event-window-end'].value = '17:00';
+    elements['event-title'].value = 'Call bank';
+    elements['event-form'].dispatch('submit', { preventDefault() {} });
+    const movingTask = calendarView.store.items.find(e => e.title === 'Call bank');
+    assert.ok(movingTask);
+    assert.strictEqual(movingTask.moving, true);
+    assert.deepStrictEqual(plain(movingTask.allowedDays), [1, 2, 3, 4, 5]);
+    assert.deepStrictEqual(plain(movingTask.window), { start: '09:00', end: '17:00' });
+
+    // Editing it and switching back to Fixed strips moving, allowedDays, and window.
+    calendarView.editEventById(movingTask.id);
+    assert.strictEqual(calendarView.dialogMoving, true);
+    assert.strictEqual(elements['event-window-start'].value, '09:00');
+    fixedModeBtn.dispatch('click');
+    elements['event-form'].dispatch('submit', { preventDefault() {} });
+    const fixedAgain = calendarView.store.get(movingTask.id);
+    assert.strictEqual(fixedAgain.moving, undefined);
+    assert.strictEqual(fixedAgain.allowedDays, undefined);
+    assert.strictEqual(fixedAgain.window, undefined);
+});
+
+test('Help tab is wired into navigation, views, and APP_VIEWS with all four sections', () => {
+    const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const appJs = source('app.js');
+    assert.match(appJs, /APP_VIEWS\s*=\s*\[[^\]]*"help"/);
+    assert.ok(html.includes('href="#/help" data-nav="help"'), 'Help nav tab missing');
+    assert.ok(html.includes('data-view="help"'), 'Help view section missing');
+    for (const heading of ['Pomodoro label', 'Types of notes', 'Calendar item types', 'Linking notes and the calendar']) {
+        assert.ok(html.includes(`<h3>${heading}</h3>`), `Help section "${heading}" missing`);
+    }
 });
 
 async function setupMcp() {

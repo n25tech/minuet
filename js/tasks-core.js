@@ -314,8 +314,12 @@ function syncCompletionToEvents(events, noteId, itemId, done, today = startOfDay
 		if (!link || link.noteId !== noteId || link.itemId !== itemId) return event;
 		if (!!event.done === nextDone) return event;
 		const { start } = eventBounds(event);
-		const from = start < today ? startOfDay(start) : today;
-		const to = addDays(start > today ? startOfDay(start) : today, 2);
+		const startDay = startOfDay(start);
+		const targetDay = isMovingTask(event)
+			? nextAllowedDate(startDay < today ? today : startDay, normalizeAllowedDays(event.allowedDays))
+			: startDay;
+		const from = startDay < targetDay ? startDay : targetDay;
+		const to = addDays(startDay > targetDay ? startDay : targetDay, 2);
 		const found = expandEvents([event], from, to, today)[0];
 		const updated = setTaskDone(event, toYMD(start), nextDone, found && found.start, found && found.end);
 		changedEvents.push(updated);
