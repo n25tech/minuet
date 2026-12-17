@@ -33,14 +33,14 @@
   <script src="js/todolist.js?v=10" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=10" defer></script>
-  <script src="js/settings.js?v=3" defer></script>
+  <script src="js/settings.js?v=4" defer></script>
   <link rel="stylesheet" href="assets/css/styles.css?v=10">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
   <link rel="stylesheet" href="assets/css/main_page.css?v=16">
   <link rel="stylesheet" href="assets/css/notebook.css?v=19">
   <link rel="stylesheet" href="assets/css/calendar.css?v=12">
-  <link rel="stylesheet" href="assets/css/settings.css?v=3">
+  <link rel="stylesheet" href="assets/css/settings.css?v=4">
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -240,6 +240,14 @@
                 <button type="button" id="settings-history-refresh" class="quiet">Refresh</button>
               </div>
               <p>Everything an assistant changed, newest first. Undo puts the affected items back to how they were before that change.</p>
+              <div id="settings-history-clear-bar" class="settings-history-actions" hidden>
+                <select id="settings-history-clear-scope" aria-label="Entries to clear from log">
+                  <option value="7">Older than 7 days</option>
+                  <option value="30">Older than 30 days</option>
+                  <option value="all">All log entries</option>
+                </select>
+                <button type="button" id="settings-history-clear" class="quiet">Clear log</button>
+              </div>
               <div id="settings-history" class="settings-list"></div>
               <p id="settings-history-error" class="form-error" role="alert" hidden></p>
             </div>

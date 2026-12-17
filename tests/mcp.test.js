@@ -463,3 +463,43 @@ test('Notes can be archived and unarchived via MCP, hiding them from active list
     await call(token, 'undo_change', { id: rearchived.change_id });
     assert.strictEqual((await call(token, 'get_note', { id: created.id })).archived, false);
 });
+
+test('Token change log can be cleared (all, older than N days, or single entry) without affecting notes or calendar', async () => {
+    const { env, newToken, call, stored, app } = await setup();
+    const token = (await newToken(ALL, 'Assistant')).token;
+
+    const first = await call(token, 'add_event', { title: 'Keep me 1', start: `${day}T09:00` });
+    const second = await call(token, 'add_event', { title: 'Keep me 2', start: `${day}T11:00` });
+    const third = await call(token, 'create_note', { title: 'Keep note', text: 'Still here' });
+
+    // Backdate the first history row by 20 days.
+    const twentyDaysAgo = Date.now() - 20 * 24 * 60 * 60 * 1000;
+    await env.db.prepare('UPDATE history SET at = ? WHERE id = ?').bind(twentyDaysAgo, first.change_id).run();
+
+    // Validation checks on DELETE /api/history.
+    assert.strictEqual((await app(historyApi, 'DELETE', null, '?olderThanDays=0')).status, 400);
+    assert.strictEqual((await app(historyApi, 'DELETE', null, '?olderThanDays=abc')).status, 400);
+    assert.strictEqual((await app(historyApi, 'DELETE', null, `?id=${second.change_id}&olderThanDays=7`)).status, 400);
+
+    // Clear entries older than 7 days: removes only the backdated entry.
+    const oldRes = await app(historyApi, 'DELETE', null, '?olderThanDays=7');
+    assert.strictEqual(oldRes.status, 200);
+    assert.deepStrictEqual(await oldRes.json(), { cleared: true, deleted: 1 });
+    assert.deepStrictEqual((await call(token, 'list_history')).changes.map(h => h.id).sort(), [second.change_id, third.change_id].sort());
+
+    // Clear a single log entry by id.
+    const oneRes = await app(historyApi, 'DELETE', null, `?id=${second.change_id}`);
+    assert.strictEqual(oneRes.status, 200);
+    assert.deepStrictEqual(await oneRes.json(), { cleared: true, deleted: 1 });
+    assert.deepStrictEqual((await call(token, 'list_history')).changes.map(h => h.id), [third.change_id]);
+
+    // Clear the remaining log entries.
+    const allRes = await app(historyApi, 'DELETE');
+    assert.strictEqual(allRes.status, 200);
+    assert.deepStrictEqual(await allRes.json(), { cleared: true, deleted: 1 });
+    assert.deepStrictEqual((await call(token, 'list_history')).changes, []);
+
+    // All actual events and notes remain intact.
+    assert.deepStrictEqual((await stored(calendarApi)).events.map(e => e.title), ['Keep me 1', 'Keep me 2']);
+    assert.ok((await stored(notebookApi)).notes.some(n => n.title === 'Keep note'));
+});

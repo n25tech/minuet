@@ -157,3 +157,17 @@ export async function undo(db, userId, actor, historyId) {
     await db.prepare('UPDATE history SET undone_at = ? WHERE id = ? AND user_id = ?').bind(Date.now(), historyId, userId).run();
     return outcome;
 }
+
+/* Clear token change log entries without affecting notes or calendar items. */
+export async function clearHistory(db, userId, { id = null, olderThanDays = null } = {}) {
+    let result;
+    if (id) {
+        result = await db.prepare('DELETE FROM history WHERE user_id = ? AND id = ?').bind(userId, id).run();
+    } else if (olderThanDays !== null && olderThanDays !== undefined) {
+        const cutoff = Date.now() - olderThanDays * 24 * 60 * 60 * 1000;
+        result = await db.prepare('DELETE FROM history WHERE user_id = ? AND at < ?').bind(userId, cutoff).run();
+    } else {
+        result = await db.prepare('DELETE FROM history WHERE user_id = ?').bind(userId).run();
+    }
+    return { deleted: Number(result?.meta?.changes || 0) };
+}
