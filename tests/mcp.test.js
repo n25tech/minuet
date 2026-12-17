@@ -166,13 +166,17 @@ test('Scheduling rules run on the server: a committed task moves suggested ones 
     assert.deepStrictEqual(schedule.occurrences.map(o => [o.title, o.start, o.status, o.kind]), [
         ['Standup', `${day}T09:00`, 'committed', 'event'],
         ['Reading', `${day}T10:00`, 'suggested', 'event'],
-        ['Call bank', `${day}T10:00`, 'suggested', 'todo'],
+        ['Call bank', `${day}T10:00`, 'suggested', 'task'],
     ]);
-    assert.strictEqual((await stored(notebookApi)).notes.find(n => n.id === 'pomodoro-todo').items[0].due, `${day}T10:00`);
+    const linkedTodoOcc = schedule.occurrences.find(o => o.title === 'Call bank');
+    assert.deepStrictEqual([linkedTodoOcc.note_id, linkedTodoOcc.todo_id], ['pomodoro-todo', todo.id]);
+    const linkedTodoEvent = (await stored(calendarApi)).events.find(e => e.link && e.link.itemId === todo.id);
+    assert.strictEqual(linkedTodoEvent.start, `${day}T10:00`);
+    assert.strictEqual((await stored(notebookApi)).notes.find(n => n.id === 'pomodoro-todo').items[0].due, undefined);
 
     // Only one committed task per time: refused, nothing stored.
     await assert.rejects(call(manage, 'add_event', { title: 'Dentist', start: `${day}T09:30`, status: 'committed' }), /overlap the committed task “Standup”/);
-    assert.strictEqual((await stored(calendarApi)).events.length, 2);
+    assert.strictEqual((await stored(calendarApi)).events.length, 3);
     // A suggested task placed on a committed one is moved, and the reply says where it ended up.
     const lunch = await call(suggest, 'add_event', { title: 'Walk', start: `${day}T09:15`, end: `${day}T09:45` });
     assert.deepStrictEqual([lunch.event.start, lunch.adjustments[0].to], [`${day}T10:00`, `${day}T10:00`]);
@@ -181,7 +185,8 @@ test('Scheduling rules run on the server: a committed task moves suggested ones 
     await assert.rejects(call(suggest, 'reschedule_task', { task_id: standup.id, start: `${day}T11:00` }), /manage/);
     await call(suggest, 'reschedule_task', { task_id: reading.id, start: `${day}T14:00` });
     assert.strictEqual((await stored(calendarApi)).events.find(e => e.id === reading.id).end, `${day}T15:00`);
-    assert.ok(todo.todo.task_id.startsWith('item:pomodoro-todo:'));
+    assert.strictEqual(todo.todo.calendar_events.length, 1);
+    assert.strictEqual(todo.todo.calendar_events[0].id, linkedTodoEvent.id);
 });
 
 test('find_free_time returns the gaps around timed tasks within the day\'s hours', async () => {
@@ -218,7 +223,8 @@ test('To-dos and notes: the old to-do list and diary are brought over, and edits
     assert.strictEqual(notes.find(n => n.id === 'pomodoro-diary').text, 'old diary');
 
     const note = await call(suggest, 'create_note', { title: 'Trip', entries: ['Passport', 'Tickets'], labels: ['travel'], due: day });
-    assert.deepStrictEqual([note.note.type, note.note.entries.length, note.note.due, note.note.status], ['checklist', 2, day, 'suggested']);
+    assert.deepStrictEqual([note.note.type, note.note.entries.length, note.note.calendar_events[0].start, note.note.calendar_events[0].status], ['checklist', 2, day, 'suggested']);
+    assert.strictEqual(note.note.calendar_events[0].note_id, note.id);
     await call(suggest, 'add_todo', { note_id: note.id, text: 'Visa' });
     assert.deepStrictEqual((await call(suggest, 'list_notes', { label: 'travel' })).notes.map(n => [n.title, n.entries]), [['Trip', 3]]);
     assert.strictEqual((await call(suggest, 'get_note', { id: 'pomodoro-diary' })).text, 'old diary');
@@ -416,12 +422,15 @@ test('Notes can be archived and unarchived via MCP, hiding them from active list
     const ctx = await call(token, 'get_context');
     assert.strictEqual(ctx.counts.archived_notes, 1);
     assert.ok(!ctx.labels.includes('work'));
-    assert.deepStrictEqual((await call(token, 'list_schedule', { from: day, to: day })).occurrences, []);
+    // Linked calendar tasks are real calendar items, so archiving the note leaves the calendar task intact.
+    const afterArchiveSched = await call(token, 'list_schedule', { from: day, to: day });
+    assert.strictEqual(afterArchiveSched.occurrences.length, 1);
+    assert.strictEqual(afterArchiveSched.occurrences[0].note_id, created.id);
 
     const history = (await call(token, 'list_history')).changes;
     assert.strictEqual(history[0].summary, 'Archived note “Sprint retro”');
 
-    // Pinning an archived note unarchives it and puts its calendar entry back on the schedule.
+    // Pinning an archived note unarchives it and keeps its linked calendar entry.
     const repinned = await call(token, 'update_note', { id: created.id, pinned_to_home: true });
     assert.deepStrictEqual([repinned.note.archived, repinned.note.pinned_to_home], [false, true]);
     assert.strictEqual((await call(token, 'list_schedule', { from: day, to: day })).occurrences.length, 1);

@@ -1,6 +1,7 @@
 import {
     toYMD, toLocalISO, parseLocal, startOfDay, addDays, eventBounds, setTaskDone, expandEvents,
-    TODO_NOTE_ID, isDefaultNote, clearTask, setRepeat, setStatus, noteHeading, normalizePriority, noteTasks,
+    TODO_NOTE_ID, isDefaultNote, noteHeading, normalizePriority, labelColorMap, effectiveNoteColor, noteColorToEventColor,
+    calendarLinkOf, linkedEventsFor, linkedTaskFromDue, syncCompletionToNote, syncCompletionToEvents,
 } from './core.js';
 import { ToolError, loadWorkspace, mutate, listHistory, undo } from './workspace.js';
 
@@ -77,81 +78,147 @@ function requireManage(ctx, action) {
 const repeatOf = source => (source.repeat && source.repeat.freq) || 'none';
 const statusOf = source => source.status === 'committed' ? 'committed' : 'suggested';
 
-/* Apply the calendar arguments (due, repeat, status) shared by notes and checklist entries. */
-function applyTaskArgs(ctx, source, args) {
+/* Resolve optional note_id / todo_id link arguments against the workspace draft. */
+function resolveLinkArgs(draft, args) {
+    const rawNoteId = args.note_id;
+    const rawTodoId = args.todo_id;
+    if (rawNoteId === undefined && rawTodoId === undefined) return { provided: false, link: null };
+    if (rawNoteId === '' && (rawTodoId === undefined || rawTodoId === '')) return { provided: true, link: null };
+    const noteId = rawNoteId === undefined ? null : text(args, 'note_id');
+    const todoId = rawTodoId === undefined ? null : text(args, 'todo_id');
+    if (todoId) {
+        const note = findChecklist(draft, noteId || TODO_NOTE_ID);
+        const item = (note.items || []).find(candidate => candidate.id === todoId);
+        if (!item) throw new ToolError(`“${note.title || note.id}” has no entry with id “${todoId}”.`);
+        return { provided: true, link: { noteId: note.id, itemId: item.id } };
+    }
+    if (!noteId) return { provided: true, link: null };
+    const note = findNote(draft, noteId);
+    return { provided: true, link: { noteId: note.id } };
+}
+
+/*
+ * Apply optional calendar arguments (due, repeat, status) on a note or checklist item by creating,
+ * updating, or removing a real linked calendar task in draft.events. Returns affected task ids.
+ */
+function applyLinkedTaskArgs(ctx, draft, link, { title, priority = '', done = false, color = null, newTaskId }, args) {
     const due = when(args, 'due');
     const repeat = choice(args, 'repeat', REPEATS);
     const status = choice(args, 'status', STATUSES);
-    const wasCommitted = source.status === 'committed';
+    if (due === undefined && repeat === undefined && status === undefined) return [];
+
+    const existing = linkedEventsFor(draft.events, link.noteId, link.itemId || null);
     if (due === '') {
-        if (wasCommitted) requireManage(ctx, 'Taking a committed task off the calendar');
-        clearTask(source);
-        return;
+        if (existing.some(ev => ev.status === 'committed')) requireManage(ctx, 'Taking a committed task off the calendar');
+        const removeIds = new Set(existing.map(ev => ev.id));
+        draft.events = draft.events.filter(ev => !removeIds.has(ev.id));
+        return [];
     }
-    if (due === undefined && !source.calendar) {
-        if (repeat !== undefined || status !== undefined) throw new ToolError('Give a “due” date to put this on the calendar before setting “repeat” or “status”.');
-        return;
-    }
-    if ((due !== undefined || repeat !== undefined) && wasCommitted) requireManage(ctx, 'Changing a committed task');
-    if (due !== undefined) {
-        if (due !== source.due) {
-            delete source.exdates;
-            delete source.moves;
+    const target = existing[0] || null;
+    if (!target) {
+        if (due === undefined) {
+            throw new ToolError('Give a “due” date to put this on the calendar before setting “repeat” or “status”.');
         }
-        source.due = due;
-        source.calendar = true;
+        if (status === 'committed') requireManage(ctx, 'Committing a task to a fixed time');
+        const created = linkedTaskFromDue(newTaskId, {
+            due,
+            repeat: repeat && repeat !== 'none' ? { freq: repeat, until: null } : null,
+            status: status || 'suggested',
+        }, {
+            title,
+            link,
+            priority,
+            done,
+            color: (color && EVENT_COLORS.includes(color) ? color : null) || randomEventColor(),
+        });
+        draft.events.push(created);
+        return [created.id];
     }
-    if (repeat !== undefined && repeat !== repeatOf(source)) setRepeat(source, repeat === 'none' ? '' : repeat);
-    if (status !== undefined && status !== statusOf(source)) {
+
+    const wasCommitted = target.status === 'committed';
+    if ((due !== undefined || repeat !== undefined) && wasCommitted) requireManage(ctx, 'Changing a committed task');
+    if (status !== undefined && status !== statusOf(target)) {
         requireManage(ctx, status === 'committed' ? 'Committing a task to a fixed time' : 'Changing a committed task');
-        setStatus(source, status);
     }
+    const next = { ...target };
+    if (due !== undefined) {
+        const timed = due.includes('T');
+        const startDate = parseLocal(due);
+        next.allDay = !timed;
+        next.start = due;
+        next.end = timed ? toLocalISO(new Date(startDate.getTime() + 30 * 60 * 1000)) : due;
+        if (due !== target.start) {
+            next.exdates = [];
+            delete next.moves;
+        }
+    }
+    if (repeat !== undefined && repeat !== repeatOf(target)) {
+        next.repeat = repeat === 'none' ? null : { freq: repeat, until: null };
+        next.exdates = [];
+        delete next.moves;
+        if (next.type === 'task') {
+            if (next.repeat) {
+                delete next.done;
+                next.completed = [];
+            } else {
+                delete next.completed;
+                next.done = !!done;
+            }
+        }
+    }
+    if (status !== undefined) next.status = status;
+    draft.events = draft.events.map(ev => ev.id === target.id ? next : ev);
+    return [next.id];
 }
 
-const taskFields = source => source.calendar && source.due
-    ? { due: source.due, repeat: repeatOf(source), status: statusOf(source) }
-    : {};
+const eventView = event => {
+    const link = calendarLinkOf(event);
+    return {
+        id: event.id,
+        type: event.type === 'task' ? 'task' : 'event',
+        title: event.title || '',
+        start: event.start,
+        end: event.end,
+        all_day: !!event.allDay,
+        repeat: repeatOf(event),
+        ...(event.repeat && event.repeat.until ? { until: event.repeat.until } : {}),
+        status: statusOf(event),
+        priority: normalizePriority(event.priority) || 'none',
+        color: event.color || EVENT_COLORS[0],
+        ...(event.type === 'task' ? (event.repeat ? { completed: event.completed || [] } : { done: !!event.done }) : {}),
+        ...(event.description ? { description: event.description } : {}),
+        ...(link ? { note_id: link.noteId, ...(link.itemId ? { todo_id: link.itemId } : {}) } : {}),
+    };
+};
 
-const entryView = (note, item) => ({
-    id: item.id,
-    text: item.text,
-    done: !!item.done,
-    ...taskFields(item),
-    ...(item.calendar && item.due ? { task_id: `item:${note.id}:${item.id}` } : {}),
-});
+const entryView = (note, item, events = []) => {
+    const linked = linkedEventsFor(events, note.id, item.id);
+    return {
+        id: item.id,
+        text: item.text,
+        done: !!item.done,
+        ...(linked.length ? { calendar_events: linked.map(eventView) } : {}),
+    };
+};
 
 /* "checklist", "markdown", or "text" (plain notes, and older ones stored as "text", which the app shows as Markdown if they use it). */
 const kindOf = note => ({ list: 'checklist', markdown: 'markdown' })[note.type] || 'text';
 
-const noteView = note => ({
-    id: note.id,
-    title: note.title || '',
-    type: kindOf(note),
-    ...(note.type === 'list' ? { entries: (note.items || []).map(item => entryView(note, item)) } : { text: note.text || '' }),
-    labels: note.labels || [],
-    color: note.color || 'default',
-    priority: normalizePriority(note.priority) || 'none',
-    pinned_to_home: !!note.pinned,
-    archived: !!note.archived,
-    ...taskFields(note),
-    ...(note.calendar && note.due ? { task_id: `note:${note.id}` } : {}),
-});
-
-const eventView = event => ({
-    id: event.id,
-    type: event.type === 'task' ? 'task' : 'event',
-    title: event.title || '',
-    start: event.start,
-    end: event.end,
-    all_day: !!event.allDay,
-    repeat: repeatOf(event),
-    ...(event.repeat && event.repeat.until ? { until: event.repeat.until } : {}),
-    status: statusOf(event),
-    priority: normalizePriority(event.priority) || 'none',
-    color: event.color || EVENT_COLORS[0],
-    ...(event.type === 'task' ? (event.repeat ? { completed: event.completed || [] } : { done: !!event.done }) : {}),
-    ...(event.description ? { description: event.description } : {}),
-});
+const noteView = (note, events = []) => {
+    const linked = linkedEventsFor(events, note.id);
+    return {
+        id: note.id,
+        title: note.title || '',
+        type: kindOf(note),
+        ...(note.type === 'list' ? { entries: (note.items || []).map(item => entryView(note, item, events)) } : { text: note.text || '' }),
+        labels: note.labels || [],
+        color: note.color || 'default',
+        priority: normalizePriority(note.priority) || 'none',
+        pinned_to_home: !!note.pinned,
+        archived: !!note.archived,
+        ...(linked.length ? { calendar_events: linked.map(eventView) } : {}),
+    };
+};
 
 function findNote(draft, id) {
     const note = draft.notes.find(candidate => candidate.id === id);
@@ -166,7 +233,6 @@ function findChecklist(draft, noteId) {
 }
 
 const replaceNote = (draft, note) => { draft.notes = draft.notes.map(existing => existing.id === note.id ? note : existing); };
-const taskIdsOf = note => noteTasks([note]).map(task => task.id);
 
 /* Start and end for an event from the arguments, keeping `previous`' length when only the start moves. */
 function eventTimes(args, previous) {
@@ -222,8 +288,8 @@ export const TOOLS = [
                     'Suggested tasks may overlap. Only one committed task can hold a time.',
                     'When a committed task lands on suggested ones they are moved to the next free time that day, or taken off the calendar if the day is full. Write tools report this under "adjustments".',
                     'All-day tasks never clash.',
-                    'Tasks are calendar events, calendar tasks (type: "task"), notes with a due date, or checklist entries (to-dos) with a due date.',
-                    'Calendar tasks track completion (per occurrence when repeating); uncompleted tasks roll forward to today (for repeating tasks, only the current cycle rolls forward).',
+                    'Everything on the calendar is a calendar event or calendar task (type: "task"), which may optionally link to a note (note_id) or a checklist entry (note_id + todo_id).',
+                    'Calendar tasks track completion (per occurrence when repeating); uncompleted tasks roll forward to today (for repeating tasks, only the current cycle rolls forward). Completion of a non-repeating task linked to a checklist entry syncs both ways.',
                 ],
                 counts: {
                     notes: activeNotes.length,
@@ -252,25 +318,26 @@ export const TOOLS = [
             if (to < from) throw new ToolError('“to” must not be before “from”.');
             const end = addDays(parseLocal(to), 1);
             if ((end - parseLocal(from)) / 86400000 > 93) throw new ToolError('Ask for at most 92 days at a time.');
-            const { notes, events } = await loadWorkspace(ctx.db, ctx.userId);
+            const { events } = await loadWorkspace(ctx.db, ctx.userId);
             const today = todayOf(ctx);
             return {
-                occurrences: expandEvents([...events, ...noteTasks(notes)], parseLocal(from), end, today).map(({ event: task, start, end: finish, key, done, rolledOver }) => ({
-                    task_id: task.id,
-                    kind: task.item ? 'todo' : task.note ? 'note' : task.type === 'task' ? 'task' : 'event',
-                    title: task.title || '(No title)',
-                    start: task.allDay ? toYMD(start) : toLocalISO(start),
-                    end: task.allDay ? toYMD(addDays(finish, -1)) : toLocalISO(finish),
-                    all_day: !!task.allDay,
-                    status: statusOf(task),
-                    ...((task.note ? normalizePriority(task.note.priority) : normalizePriority(task.priority))
-                        ? { priority: task.note ? normalizePriority(task.note.priority) : normalizePriority(task.priority) }
-                        : {}),
-                    ...(task.repeat ? { repeat: task.repeat.freq, occurrence: key } : {}),
-                    ...(task.type === 'task' ? { done: !!done, ...(rolledOver ? { rescheduled_from: key } : {}) } : {}),
-                    ...(task.item ? { done: !!task.item.done, note_id: task.note.id, todo_id: task.item.id } : {}),
-                    ...(task.note && !task.item ? { note_id: task.note.id } : {}),
-                })),
+                occurrences: expandEvents(events, parseLocal(from), end, today).map(({ event: task, start, end: finish, key, done, rolledOver }) => {
+                    const link = calendarLinkOf(task);
+                    const prio = normalizePriority(task.priority);
+                    return {
+                        task_id: task.id,
+                        kind: task.type === 'task' ? 'task' : 'event',
+                        title: task.title || '(No title)',
+                        start: task.allDay ? toYMD(start) : toLocalISO(start),
+                        end: task.allDay ? toYMD(addDays(finish, -1)) : toLocalISO(finish),
+                        all_day: !!task.allDay,
+                        status: statusOf(task),
+                        ...(prio ? { priority: prio } : {}),
+                        ...(task.repeat ? { repeat: task.repeat.freq, occurrence: key } : {}),
+                        ...(task.type === 'task' ? { done: !!done, ...(rolledOver ? { rescheduled_from: key } : {}) } : {}),
+                        ...(link ? { note_id: link.noteId, ...(link.itemId ? { todo_id: link.itemId } : {}) } : {}),
+                    };
+                }),
             };
         },
     },
@@ -304,8 +371,8 @@ export const TOOLS = [
             if (to < from) throw new ToolError('“to” must not be before “from”.');
             if ((parseLocal(to) - parseLocal(from)) / 86400000 > 31) throw new ToolError('Ask for at most 31 days at a time.');
 
-            const { notes, events } = await loadWorkspace(ctx.db, ctx.userId);
-            const tasks = [...events, ...noteTasks(notes)].filter(task => !task.allDay && (avoid === 'all' || task.status === 'committed'));
+            const { events } = await loadWorkspace(ctx.db, ctx.userId);
+            const tasks = events.filter(task => !task.allDay && (avoid === 'all' || task.status === 'committed'));
             const busy = expandEvents(tasks, parseLocal(from), addDays(parseLocal(to), 1), todayOf(ctx)).filter(o => !o.done);
             const now = parseLocal(ctx.now);
             const slots = [];
@@ -341,26 +408,29 @@ export const TOOLS = [
             const wantArchived = args.archived === true;
             const words = (text(args, 'query') || '').toLowerCase().split(/\s+/).filter(Boolean);
             const label = (text(args, 'label') || '').toLowerCase();
-            const { notes } = await loadWorkspace(ctx.db, ctx.userId);
+            const { notes, events } = await loadWorkspace(ctx.db, ctx.userId);
             const matches = note => {
                 if (!!note.archived !== wantArchived) return false;
                 const haystack = [note.title, note.text, ...(note.items || []).map(item => item.text), ...(note.labels || [])].join('\n').toLowerCase();
                 return words.every(word => haystack.includes(word)) && (!label || (note.labels || []).some(l => l.toLowerCase() === label));
             };
             return {
-                notes: notes.filter(matches).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(note => ({
-                    id: note.id,
-                    title: note.title || '',
-                    type: kindOf(note),
-                    ...(note.type === 'list'
-                        ? { entries: (note.items || []).length, open_entries: (note.items || []).filter(item => !item.done).length }
-                        : { preview: (note.text || '').slice(0, 200) }),
-                    labels: note.labels || [],
-                    priority: normalizePriority(note.priority) || 'none',
-                    pinned_to_home: !!note.pinned,
-                    archived: !!note.archived,
-                    ...taskFields(note),
-                })),
+                notes: notes.filter(matches).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).map(note => {
+                    const linked = linkedEventsFor(events, note.id);
+                    return {
+                        id: note.id,
+                        title: note.title || '',
+                        type: kindOf(note),
+                        ...(note.type === 'list'
+                            ? { entries: (note.items || []).length, open_entries: (note.items || []).filter(item => !item.done).length }
+                            : { preview: (note.text || '').slice(0, 200) }),
+                        labels: note.labels || [],
+                        priority: normalizePriority(note.priority) || 'none',
+                        pinned_to_home: !!note.pinned,
+                        archived: !!note.archived,
+                        ...(linked.length ? { calendar_events: linked.map(eventView) } : {}),
+                    };
+                }),
             };
         },
     },
@@ -368,21 +438,23 @@ export const TOOLS = [
         name: 'get_note',
         title: 'Get note',
         scope: 'read',
-        description: 'One note in full: its text, or its checklist entries with their ids.',
+        description: 'One note in full: its text, or its checklist entries with their ids, plus any linked calendar events/tasks.',
         inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'], additionalProperties: false },
         async run(ctx, args) {
-            return noteView(findNote(await loadWorkspace(ctx.db, ctx.userId), text(args, 'id', { required: true })));
+            const ws = await loadWorkspace(ctx.db, ctx.userId);
+            return noteView(findNote(ws, text(args, 'id', { required: true })), ws.events);
         },
     },
     {
         name: 'list_todos',
         title: 'List to-dos',
         scope: 'read',
-        description: 'The user\'s to-do list (the checklist on the Pomodoro page), including which to-do they are working on now.',
+        description: 'The user\'s to-do list (the checklist on the Pomodoro page), including which to-do they are working on now and any linked calendar tasks.',
         inputSchema: { type: 'object', properties: {}, additionalProperties: false },
         async run(ctx) {
-            const note = findNote(await loadWorkspace(ctx.db, ctx.userId), TODO_NOTE_ID);
-            return { note_id: note.id, working_on: note.current || null, todos: (note.items || []).map(item => entryView(note, item)) };
+            const ws = await loadWorkspace(ctx.db, ctx.userId);
+            const note = findNote(ws, TODO_NOTE_ID);
+            return { note_id: note.id, working_on: note.current || null, todos: (note.items || []).map(item => entryView(note, item, ws.events)) };
         },
     },
     {
@@ -414,6 +486,8 @@ export const TOOLS = [
                 done: { type: 'boolean', description: 'For a non-repeating task only: whether it is already completed.' },
                 description: { type: 'string' },
                 color: { type: 'string', enum: EVENT_COLORS, description: 'Optional; picked randomly when left out.' },
+                note_id: { type: 'string', description: 'Optional. Link this calendar event/task to a note.' },
+                todo_id: { type: 'string', description: 'Optional. Link to a specific checklist entry inside note_id (defaults to the To-do list when note_id is omitted).' },
             },
             required: ['title', 'start'],
             additionalProperties: false,
@@ -430,8 +504,9 @@ export const TOOLS = [
                 if (repeat !== 'none') throw new ToolError('A repeating task tracks completion per occurrence; use update_event with “occurrence” to mark one done.');
             }
             if (status === 'committed') requireManage(ctx, 'Committing a task to a fixed time');
-            const event = {
-                id: crypto.randomUUID(),
+            const eventId = crypto.randomUUID();
+            const baseEvent = {
+                id: eventId,
                 ...(type === 'task' ? { type: 'task' } : {}),
                 title: text(args, 'title', { required: true }).trim(),
                 description: (text(args, 'description', { max: 5000 }) || '').trim(),
@@ -444,9 +519,15 @@ export const TOOLS = [
                 ...(type === 'task' ? (repeat === 'none' ? { done: !!args.done } : { completed: [] }) : {}),
             };
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
+                const { provided, link } = resolveLinkArgs(draft, args);
+                const event = provided && link ? { ...baseEvent, link } : { ...baseEvent };
                 draft.events.push(event);
+                if (event.type === 'task' && !event.repeat && args.done !== undefined && link && link.itemId) {
+                    const synced = syncCompletionToNote(draft.notes, event, !!args.done);
+                    draft.notes = synced.notes;
+                }
                 return { summary: `Added ${type} “${event.title}”`, taskIds: [event.id], result: { id: event.id } };
-            }, todayOf(ctx)).then(outcome => withLatest(ctx, outcome, ws => ({ event: viewOrGone(ws.events.find(e => e.id === event.id), eventView) })));
+            }, todayOf(ctx)).then(outcome => withLatest(ctx, outcome, ws => ({ event: viewOrGone(ws.events.find(e => e.id === eventId), eventView) })));
         },
     },
     {
@@ -471,6 +552,8 @@ export const TOOLS = [
                 occurrence: whenSchema('For repeating tasks with “done”: the occurrence key YYYY-MM-DD from list_schedule.'),
                 description: { type: 'string' },
                 color: { type: 'string', enum: EVENT_COLORS },
+                note_id: { type: 'string', description: 'Link to a note (pass "" to unlink).' },
+                todo_id: { type: 'string', description: 'Link to a checklist entry inside note_id.' },
             },
             required: ['id'],
             additionalProperties: false,
@@ -494,11 +577,16 @@ export const TOOLS = [
                 if (!event) throw new ToolError(`There is no event with id “${id}”. Use list_schedule to find events.`);
                 const completionOnly = args.done !== undefined && type === undefined && title === undefined && description === undefined
                     && color === undefined && priority === undefined && repeat === undefined && until === undefined && status === undefined
-                    && args.start === undefined && args.end === undefined;
+                    && args.start === undefined && args.end === undefined && args.note_id === undefined && args.todo_id === undefined;
                 if (event.status === 'committed' && !completionOnly) requireManage(ctx, 'Changing a committed task');
                 if (status === 'committed' && event.status !== 'committed') requireManage(ctx, 'Committing a task to a fixed time');
                 const times = eventTimes(args, event);
                 let next = { ...event, ...times };
+                const resolvedLink = resolveLinkArgs(draft, args);
+                if (resolvedLink.provided) {
+                    if (resolvedLink.link) next.link = resolvedLink.link;
+                    else delete next.link;
+                }
                 if (type) next.type = type;
                 if (title !== undefined) next.title = title.trim();
                 if (description !== undefined) next.description = description.trim();
@@ -544,6 +632,8 @@ export const TOOLS = [
                             const to = addDays(start > today ? startOfDay(start) : today, 2);
                             const found = expandEvents([next], from, to, today)[0];
                             next = setTaskDone(next, toYMD(start), args.done, found && found.start, found && found.end);
+                            const synced = syncCompletionToNote(draft.notes, next, args.done);
+                            draft.notes = synced.notes;
                         }
                     }
                 }
@@ -572,14 +662,22 @@ export const TOOLS = [
         run(ctx, args) {
             const item = { id: crypto.randomUUID(), text: text(args, 'text', { max: 500, required: true }).trim(), done: false };
             if (args.due === '') throw new ToolError('Leave “due” out to add a to-do that isn\'t on the calendar.');
-            applyTaskArgs(ctx, item, args);
             const noteId = text(args, 'note_id');
+            const newTaskId = crypto.randomUUID();
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 const note = findChecklist(draft, noteId);
                 const next = { ...note, items: [...(note.items || []), item] };
                 replaceNote(draft, next);
-                return { summary: `Added to-do “${item.text}”` + (note.id === TODO_NOTE_ID ? '' : ` to “${note.title || 'a checklist'}”`), taskIds: !note.archived && item.calendar ? [`item:${note.id}:${item.id}`] : [], result: { note_id: note.id, id: item.id } };
-            }).then(outcome => withLatest(ctx, outcome, ws => ({ todo: viewOrGone(entryOf(ws, outcome.result.note_id, item.id), entry => entryView({ id: outcome.result.note_id }, entry)) })));
+                const colors = labelColorMap(draft.notes);
+                const color = noteColorToEventColor(effectiveNoteColor(next, colors));
+                const taskIds = applyLinkedTaskArgs(ctx, draft, { noteId: note.id, itemId: item.id }, {
+                    title: item.text,
+                    done: false,
+                    color,
+                    newTaskId,
+                }, args);
+                return { summary: `Added to-do “${item.text}”` + (note.id === TODO_NOTE_ID ? '' : ` to “${note.title || 'a checklist'}”`), taskIds, result: { note_id: note.id, id: item.id } };
+            }, todayOf(ctx)).then(outcome => withLatest(ctx, outcome, ws => ({ todo: viewOrGone(entryOf(ws, outcome.result.note_id, item.id), entry => entryView({ id: outcome.result.note_id }, entry, ws.events)) })));
         },
     },
     {
@@ -587,7 +685,7 @@ export const TOOLS = [
         title: 'Update to-do',
         scope: 'suggest',
         idempotent: true,
-        description: 'Change a to-do or checklist entry: its text, whether it is done, or its place on the calendar. Only the fields you pass change.',
+        description: 'Change a to-do or checklist entry: its text, whether it is done, or its linked calendar task. Only the fields you pass change.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -605,6 +703,8 @@ export const TOOLS = [
             const noteId = text(args, 'note_id');
             const newText = text(args, 'text', { max: 500 });
             if (args.done !== undefined && typeof args.done !== 'boolean') throw new ToolError('“done” must be true or false.');
+            const newTaskId = crypto.randomUUID();
+            const today = todayOf(ctx);
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 const note = findChecklist(draft, noteId);
                 const item = (note.items || []).find(candidate => candidate.id === id);
@@ -615,19 +715,35 @@ export const TOOLS = [
                     next.text = newText.trim();
                 }
                 if (args.done !== undefined) next.done = args.done;
-                applyTaskArgs(ctx, next, args);
                 const nextNote = { ...note, items: note.items.map(existing => existing.id === id ? next : existing) };
                 if (next.done && note.current === id) nextNote.current = null;
                 replaceNote(draft, nextNote);
-                return { summary: `Changed to-do “${next.text}”`, taskIds: !note.archived && next.calendar ? [`item:${note.id}:${id}`] : [], result: { note_id: note.id, id } };
-            }).then(outcome => withLatest(ctx, outcome, ws => ({ todo: viewOrGone(entryOf(ws, outcome.result.note_id, id), entry => entryView({ id: outcome.result.note_id }, entry)) })));
+                const colors = labelColorMap(draft.notes);
+                const color = noteColorToEventColor(effectiveNoteColor(nextNote, colors));
+                const taskIds = applyLinkedTaskArgs(ctx, draft, { noteId: note.id, itemId: id }, {
+                    title: next.text,
+                    done: !!next.done,
+                    color,
+                    newTaskId,
+                }, args);
+                if (args.done !== undefined) {
+                    const synced = syncCompletionToEvents(draft.events, note.id, id, args.done, today);
+                    draft.events = synced.events;
+                    if (!args.done) {
+                        for (const ev of synced.changedEvents) {
+                            if (ev.status === 'committed' && !ev.allDay && !taskIds.includes(ev.id)) taskIds.push(ev.id);
+                        }
+                    }
+                }
+                return { summary: `Changed to-do “${next.text}”`, taskIds, result: { note_id: note.id, id } };
+            }, today).then(outcome => withLatest(ctx, outcome, ws => ({ todo: viewOrGone(entryOf(ws, outcome.result.note_id, id), entry => entryView({ id: outcome.result.note_id }, entry, ws.events)) })));
         },
     },
     {
         name: 'create_note',
         title: 'Create note',
         scope: 'suggest',
-        description: 'Create a note: plain text, Markdown (pass markdown: true), or a checklist if you pass “entries”. Give “due” to put the whole note on the calendar.',
+        description: 'Create a note: plain text, Markdown (pass markdown: true), or a checklist if you pass “entries”. Give “due” to also create a linked calendar task.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -668,11 +784,20 @@ export const TOOLS = [
             };
             if (!note.title && !note.text.trim() && !note.items.length) throw new ToolError('Give the note a title, some text, or entries.');
             if (args.due === '') throw new ToolError('Leave “due” out for a note that isn\'t on the calendar.');
-            applyTaskArgs(ctx, note, args);
+            const newTaskId = crypto.randomUUID();
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 draft.notes.push(note);
-                return { summary: `Created note “${noteHeading(note)}”`, taskIds: taskIdsOf(note), result: { id: note.id } };
-            }).then(outcome => withLatest(ctx, outcome, ws => ({ note: viewOrGone(ws.notes.find(n => n.id === note.id), noteView) })));
+                const colors = labelColorMap(draft.notes);
+                const color = noteColorToEventColor(effectiveNoteColor(note, colors));
+                const taskIds = applyLinkedTaskArgs(ctx, draft, { noteId: note.id }, {
+                    title: noteHeading(note),
+                    priority: note.priority,
+                    done: false,
+                    color,
+                    newTaskId,
+                }, args);
+                return { summary: `Created note “${noteHeading(note)}”`, taskIds, result: { id: note.id } };
+            }, todayOf(ctx)).then(outcome => withLatest(ctx, outcome, ws => ({ note: viewOrGone(ws.notes.find(n => n.id === note.id), n => noteView(n, ws.events)) })));
         },
     },
     {
@@ -680,7 +805,7 @@ export const TOOLS = [
         title: 'Update note',
         scope: 'suggest',
         idempotent: true,
-        description: 'Change a note\'s title, text, labels, colour, priority, pin, archive state, or its place on the calendar. Only the fields you pass change. Use the to-do tools for checklist entries.',
+        description: 'Change a note\'s title, text, labels, colour, priority, pin, archive state, or its linked calendar task. Only the fields you pass change. Use the to-do tools for checklist entries.',
         inputSchema: {
             type: 'object',
             properties: {
@@ -691,7 +816,7 @@ export const TOOLS = [
                 color: { type: 'string', enum: NOTE_COLORS },
                 priority: { type: 'string', enum: PRIORITIES },
                 pinned_to_home: { type: 'boolean' },
-                archived: { type: 'boolean', description: 'true: archive the note (unpins it and hides it from active notes and the calendar). false: unarchive it. The to-do list and distraction diary can\'t be archived.' },
+                archived: { type: 'boolean', description: 'true: archive the note (unpins it and hides it from active notes). false: unarchive it. The to-do list and distraction diary can\'t be archived.' },
                 ...TASK_PROPERTIES,
             },
             required: ['id'],
@@ -707,6 +832,7 @@ export const TOOLS = [
             if (args.pinned_to_home !== undefined && typeof args.pinned_to_home !== 'boolean') throw new ToolError('“pinned_to_home” must be true or false.');
             if (args.archived !== undefined && typeof args.archived !== 'boolean') throw new ToolError('“archived” must be true or false.');
             if (args.archived === true && args.pinned_to_home === true) throw new ToolError('A note can\'t be both pinned and archived.');
+            const newTaskId = crypto.randomUUID();
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 const note = findNote(draft, id);
                 const next = { ...note };
@@ -732,17 +858,24 @@ export const TOOLS = [
                     next.pinned = args.pinned_to_home;
                     if (args.pinned_to_home === true) delete next.archived;
                 }
-                applyTaskArgs(ctx, next, args);
                 replaceNote(draft, next);
+                const colors = labelColorMap(draft.notes);
+                const eventColor = noteColorToEventColor(effectiveNoteColor(next, colors));
+                const taskIds = applyLinkedTaskArgs(ctx, draft, { noteId: id }, {
+                    title: noteHeading(next),
+                    priority: next.priority,
+                    done: false,
+                    color: eventColor,
+                    newTaskId,
+                }, args);
                 const archiveOnly = args.archived !== undefined && title === undefined && body === undefined && color === undefined
                     && priority === undefined && newLabels === undefined && args.pinned_to_home === undefined
                     && args.due === undefined && args.repeat === undefined && args.status === undefined;
                 const summary = archiveOnly
                     ? `${args.archived ? 'Archived' : 'Unarchived'} note “${noteHeading(next)}”`
                     : `Changed note “${noteHeading(next)}”`;
-                const taskIds = next.archived ? [] : (note.archived ? taskIdsOf(next) : (next.calendar ? [`note:${id}`] : []));
                 return { summary, taskIds, result: { id } };
-            }).then(outcome => withLatest(ctx, outcome, ws => ({ note: viewOrGone(ws.notes.find(n => n.id === id), noteView) })));
+            }, todayOf(ctx)).then(outcome => withLatest(ctx, outcome, ws => ({ note: viewOrGone(ws.notes.find(n => n.id === id), n => noteView(n, ws.events)) })));
         },
     },
     {
@@ -767,7 +900,7 @@ export const TOOLS = [
             const occurrence = when(args, 'occurrence', { dateOnly: true });
             const today = todayOf(ctx);
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
-                const task = [...draft.events, ...noteTasks(draft.notes)].find(candidate => candidate.id === taskId);
+                const task = draft.events.find(candidate => candidate.id === taskId);
                 if (!task) throw new ToolError(`Nothing on the calendar has task_id “${taskId}”. Use list_schedule to find it.`);
                 if (task.status === 'committed') requireManage(ctx, 'Moving a committed task');
                 if (isDate(start) !== !!task.allDay) throw new ToolError(task.allDay ? 'This is an all-day task: give “start” as YYYY-MM-DD.' : 'This is a timed task: give “start” as YYYY-MM-DDTHH:MM.');
@@ -784,20 +917,12 @@ export const TOOLS = [
                     if (!found) throw new ToolError(`This task has no occurrence on ${occurrence}.`);
                     if (start.slice(0, 10) !== toYMD(found.start)) throw new ToolError('A single occurrence can only be moved within its own day.');
                     change = source => ({ ...source, moves: { ...(source.moves || {}), [occurrence]: start } });
-                } else if (task.note) {
-                    change = source => { const next = { ...source, due: start }; delete next.exdates; delete next.moves; return next; };
                 } else {
                     const times = eventTimes({ start }, task);
                     change = source => { const next = { ...source, ...times, exdates: [] }; delete next.moves; return next; };
                 }
 
-                if (task.item) {
-                    replaceNote(draft, { ...task.note, items: task.note.items.map(item => item.id === task.item.id ? change(item) : item) });
-                } else if (task.note) {
-                    replaceNote(draft, change(task.note));
-                } else {
-                    draft.events = draft.events.map(event => event.id === taskId ? change(event) : event);
-                }
+                draft.events = draft.events.map(event => event.id === taskId ? change(event) : event);
                 return { summary: `Moved “${task.title || '(No title)'}” to ${start}`, taskIds: [taskId], result: { task_id: taskId } };
             }, today);
         },

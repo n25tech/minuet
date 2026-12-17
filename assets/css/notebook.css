@@ -884,27 +884,89 @@ button.icon-button:has(.icon) {
   }
 }
 
-.note-item-when,
-.note-when {
+.note-calendar-links,
+.note-item-links {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
-  font-size: 0.85rem;
-  color: var(--text-muted);
+  gap: 0.35rem;
+  font-size: 0.82rem;
 }
 
-.note-item-when {
+.note-calendar-links[hidden] {
+  display: none;
+}
+
+.note-item-links {
   padding: 0 0 0.35rem 1.7rem;
 }
 
-.note-item-when input,
-.note-item-when select,
-.note-when input,
-.note-when select {
-  padding: 0.1rem 0.35rem;
-  font-size: 0.85rem;
+.note-calendar-chip,
+.note-item-link-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 100%;
+  padding: 0.15rem 0.55rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background-color: var(--overlay-soft);
   color: var(--text-main);
+  font-size: 0.8rem;
+  line-height: 1.35;
+  cursor: pointer;
+}
+
+.note-calendar-chip:hover,
+.note-item-link-chip:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--btn-primary-strong);
+}
+
+.note-calendar-chip.complete,
+.note-item-link-chip.complete {
+  opacity: 0.65;
+  text-decoration: line-through;
+}
+
+.note-calendar-chip span,
+.note-item-link-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note-calendar-chip svg,
+.note-item-link-chip svg {
+  flex: none;
+  color: var(--btn-primary-strong);
+}
+
+.note-item-link-add {
+  padding: 0.1rem 0.45rem;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  background: none;
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.note-item-link-add:hover {
+  color: var(--text-main);
+  border-color: var(--text-muted);
+}
+
+.chip.small.note-cal-chip {
+  cursor: pointer;
+}
+
+.chip.small.note-cal-chip:hover {
+  border-color: var(--btn-primary-strong);
+}
+
+.note-item.linked-highlight {
+  border-radius: 6px;
   background-color: var(--overlay-soft);
 }
 

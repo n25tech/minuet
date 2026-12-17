@@ -1,7 +1,7 @@
 import { jsonListStore } from '../_db_d1/docs.js';
 import { fetchTodoListForUser } from '../_db_d1/todolist.js';
 import { fetchNotesForUser } from '../_db_d1/notes.js';
-import { TODO_NOTE_ID, DIARY_NOTE_ID, newDefaultNote, legacyTodoItems, noteTasks, settleTasks } from './core.js';
+import { TODO_NOTE_ID, DIARY_NOTE_ID, newDefaultNote, legacyTodoItems, noteTasks, migrateLegacyNoteTasks, settleTasks } from './core.js';
 
 /*
  * Server-side changes to a user's notes and calendar (the two JSON documents the browser syncs).
@@ -37,7 +37,16 @@ export async function loadWorkspace(db, userId) {
             });
         }
     }
-    return { notes, events: [...calendar.events], versions: { notes: notebook.version, events: calendar.version } };
+    const rawNotes = notes;
+    const rawEvents = [...calendar.events];
+    const migrated = migrateLegacyNoteTasks(rawEvents, rawNotes);
+    return {
+        notes: migrated.notes,
+        events: migrated.events,
+        rawNotes,
+        rawEvents,
+        versions: { notes: notebook.version, events: calendar.version },
+    };
 }
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -83,9 +92,9 @@ export async function mutate(db, userId, actor, change, today) {
             const storedById = new Map(storedItems.map(item => [item.id, item]));
             return items.map(item => same(storedById.get(item.id), item) ? item : { ...item, updatedAt: now });
         };
-        const notes = stamp(settled.notes, workspace.notes);
-        const events = stamp(settled.events, workspace.events);
-        const changes = [...diff('note', workspace.notes, notes), ...diff('event', workspace.events, events)];
+        const notes = stamp(settled.notes, workspace.rawNotes);
+        const events = stamp(settled.events, workspace.rawEvents);
+        const changes = [...diff('note', workspace.rawNotes, notes), ...diff('event', workspace.rawEvents, events)];
 
         const adjustments = settled.moved.map(move => ({
             task_id: move.task.id,

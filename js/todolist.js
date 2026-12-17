@@ -2,9 +2,9 @@
  * The Pomodoro page's to-do list. It shows one checklist note from the notebook (see notebook.js):
  * the default "To-do list" note, or any other checklist labelled "pomodoro", picked above the list
  * (the choice is kept per device). So the same list can be opened and edited under Notes. Each item is
- *   { id, text, done, due: "YYYY-MM-DD" or "YYYY-MM-DDTHH:MM" (optional), calendar: true (optional) }
- * An item with a due date and calendar: true is shown on the Calendar (see calendar.js), which reads
- * the notes directly - the to-do is the single source of truth, nothing is copied.
+ *   { id, text, done }
+ * Adding an item to the calendar creates a real calendar task in calendar.js linked back via
+ * `link: { noteId, itemId }`, with completion synced between the checklist item and non-repeating task.
  *
  * The to-do being worked on (picked next to the timer, from any of the pomodoro checklists) is stored
  * as `current` (an entry id) on the note it belongs to, so it syncs to other devices with the list.
@@ -31,6 +31,7 @@ class TodoList {
 		const picker = document.getElementById("pomodoro-list");
 		if (picker) picker.addEventListener("change", () => this.selectList(picker.value));
 		document.addEventListener("minuet:notes", () => this.displayList());
+		document.addEventListener("minuet:calendar", () => this.displayList());
 		this.displayList();
 		return this;
 	}
@@ -70,17 +71,26 @@ class TodoList {
 		const newItemText = input.value.trim();
 		if (!newItemText) return;
 		const item = { id: crypto.randomUUID(), text: newItemText, done: false };
-		if (calendarInput.checked && dateInput.value) {
-			item.due = composeDue(dateInput.value, timeInput.value);
-			item.calendar = true;
-			setRepeat(item, document.getElementById("new-item-repeat").value);
-			setStatus(item, document.getElementById("new-item-status").value);
-		}
+		const addToCalendar = !!(calendarInput && calendarInput.checked && dateInput && dateInput.value);
+		const due = addToCalendar ? composeDue(dateInput.value, timeInput ? timeInput.value : "") : "";
+		const repeatFreq = addToCalendar ? (document.getElementById("new-item-repeat")?.value || "") : "";
+		const status = addToCalendar ? (document.getElementById("new-item-status")?.value || "") : "";
 		input.value = "";
 		const note = this.note;
 		const saved = this._save([...this.list, item], {}, note);
-		// Apply the suggested/committed rules to the new to-do.
-		settleSchedule([`item:${note.id}:${item.id}`]);
+		const cal = typeof globalThis !== "undefined" ? globalThis.calendarView : null;
+		if (addToCalendar && due && cal && typeof cal.addLinkedTask === "function") {
+			const colors = labelColorMap(notebook.store.items);
+			const color = noteColorToEventColor(effectiveNoteColor(note, colors));
+			cal.addLinkedTask({ noteId: note.id, itemId: item.id }, {
+				title: item.text,
+				due,
+				repeat: repeatFreq ? { freq: repeatFreq, until: null } : null,
+				status,
+				color,
+				done: false,
+			});
+		}
 		await saved;
 	}
 
@@ -136,16 +146,25 @@ class TodoList {
 		const ticking = this.list.some(item => item.id === id && !item.done);
 		const items = this.list.map(item => item.id === id ? { ...item, done: !item.done } : item);
 		await this._save(items, ticking && id === note.current ? { current: null } : {}, note);
+		const cal = typeof globalThis !== "undefined" ? globalThis.calendarView : null;
+		if (cal && typeof cal.syncChecklistItemDone === "function") {
+			cal.syncChecklistItemDone(note.id, id, ticking);
+		}
 	}
 
 	async clearCompleted() {
 		await this._save(this.list.filter(item => !item.done));
 	}
 
-	_isOverdue(item) {
-		if (item.done) return false;
-		const due = parseLocal(item.due);
-		return (item.due.includes("T") ? due : addDays(due, 1)) < new Date();
+	_isOverdue(when, done) {
+		if (done || !when) return false;
+		const due = parseLocal(when);
+		return (when.includes("T") ? due : addDays(due, 1)) < new Date();
+	}
+
+	_calendarItems() {
+		const cal = typeof globalThis !== "undefined" ? globalThis.calendarView : null;
+		return cal && cal.store && Array.isArray(cal.store.items) ? cal.store.items : [];
 	}
 
 	displayList() {
@@ -154,22 +173,45 @@ class TodoList {
 		containerInstance.innerHTML = '';
 		this._renderPicker();
 		this._renderCurrent();
-		const current = this.current && this.current.note.id === this.note.id ? this.current.item.id : "";
+		const note = this.note;
+		const events = this._calendarItems();
+		const current = this.current && this.current.note.id === note.id ? this.current.item.id : "";
 		this.list.forEach((item) => {
 			const checkbox = el("input", { type: "checkbox", checked: !!item.done, onchange: () => this.toggleComplete(item.id) });
 			const row = el("label", { class: "todo-item" + (item.done ? " complete" : "") + (!item.done && item.id === current ? " current" : ""), title: !item.done && item.id === current ? "Working on this now" : undefined },
 				checkbox,
 				el("span", { class: "todo-text" }, item.text));
 			containerInstance.appendChild(row);
-			if (item.due) {
-				const label = (item.calendar ? "📅 " : "") + taskSummary(item);
+			const linked = linkedEventsFor(events, note.id, item.id);
+			if (linked.length) {
+				for (const ev of linked) {
+					const summary = typeof taskSummary === "function" ? taskSummary(ev) : ev.start;
+					const label = "📅 " + (ev.title && ev.title !== item.text ? `${ev.title} · ${summary}` : summary);
+					const due = el("button", {
+						type: "button", class: "todo-due on-calendar", title: "Edit linked calendar item",
+						onclick: () => {
+							const cal = typeof globalThis !== "undefined" ? globalThis.calendarView : null;
+							if (cal && typeof cal.editEventById === "function") cal.editEventById(ev.id);
+							else if (cal && typeof cal.goTo === "function") cal.goTo(parseLocal(ev.start));
+						},
+					}, label);
+					const evDone = ev.type === "task" && !ev.repeat ? !!ev.done : !!item.done;
+					if (this._isOverdue(ev.start, evDone)) due.classList.add("overdue");
+					containerInstance.appendChild(due);
+				}
+			} else if (item.due) {
+				const summary = typeof taskSummary === "function" ? taskSummary(item) : item.due;
+				const label = (item.calendar ? "📅 " : "") + summary;
 				const due = item.calendar
 					? el("button", {
 						type: "button", class: "todo-due on-calendar", title: "Show on calendar",
-						onclick: () => calendarView.goTo(parseLocal(item.due)),
+						onclick: () => {
+							const cal = typeof globalThis !== "undefined" ? globalThis.calendarView : null;
+							if (cal && typeof cal.goTo === "function") cal.goTo(parseLocal(item.due));
+						},
 					}, label)
 					: el("span", { class: "todo-due" }, label);
-				if (this._isOverdue(item)) due.classList.add("overdue");
+				if (this._isOverdue(item.due, item.done)) due.classList.add("overdue");
 				containerInstance.appendChild(due);
 			}
 		});

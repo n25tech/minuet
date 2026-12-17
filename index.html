@@ -26,20 +26,20 @@
   <script src="js/signin.js?v=7" defer></script>
   <script src="js/sync.js?v=6" defer></script>
   <script src="js/calendar-core.js?v=3" defer></script>
-  <script src="js/tasks-core.js?v=5" defer></script>
+  <script src="js/tasks-core.js?v=6" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
-  <script src="js/notebook.js?v=17" defer></script>
-  <script src="js/todolist.js?v=9" defer></script>
+  <script src="js/notebook.js?v=18" defer></script>
+  <script src="js/todolist.js?v=10" defer></script>
   <script src="js/diary.js?v=2" defer></script>
-  <script src="js/calendar.js?v=7" defer></script>
+  <script src="js/calendar.js?v=8" defer></script>
   <script src="js/settings.js?v=3" defer></script>
   <link rel="stylesheet" href="assets/css/styles.css?v=10">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
   <link rel="stylesheet" href="assets/css/main_page.css?v=16">
-  <link rel="stylesheet" href="assets/css/notebook.css?v=18">
-  <link rel="stylesheet" href="assets/css/calendar.css?v=9">
+  <link rel="stylesheet" href="assets/css/notebook.css?v=19">
+  <link rel="stylesheet" href="assets/css/calendar.css?v=10">
   <link rel="stylesheet" href="assets/css/settings.css?v=2">
   <script>
     if ('serviceWorker' in navigator) {
@@ -280,23 +280,7 @@
             <div id="note-preview" class="note-preview md" title="Click to edit" hidden></div>
           </div>
           <div id="note-items" class="note-items"></div>
-          <div id="note-when" class="note-when" hidden>
-            <span>On calendar</span>
-            <input type="date" id="note-date" aria-label="Date">
-            <input type="time" id="note-time" aria-label="Time (optional)">
-            <select id="note-repeat" aria-label="Repeat">
-                  <option value="">Does not repeat</option>
-                  <option value="daily">Repeats daily</option>
-                  <option value="weekly">Repeats weekly</option>
-                  <option value="monthly">Repeats monthly</option>
-                  <option value="yearly">Repeats yearly</option>
-            </select>
-            <select id="note-status" aria-label="Suggested or committed">
-                  <option value="">Suggested (can be moved)</option>
-                  <option value="committed">Committed (fixed time)</option>
-            </select>
-            <button type="button" id="note-when-remove" class="icon-button" title="Remove note from calendar" aria-label="Remove note from calendar"></button>
-          </div>
+          <div id="note-calendar-links" class="note-calendar-links" hidden></div>
           <div id="note-chips" class="note-card-labels"></div>
           <div class="note-footer">
             <div id="note-panel-colors" class="swatches" role="group" aria-label="Colour" hidden></div>
@@ -312,6 +296,7 @@
               <button type="button" id="note-color-button" class="icon-button" title="Colour" aria-label="Colour"></button>
               <button type="button" id="note-priority-button" class="icon-button" title="Priority" aria-label="Priority"></button>
               <button type="button" id="note-label-button" class="icon-button" title="Labels" aria-label="Labels"></button>
+              <button type="button" id="note-calendar-button" class="icon-button" title="Add to calendar" aria-label="Add to calendar"></button>
               <button type="button" id="note-archive-button" class="icon-button" title="Archive note" aria-label="Archive note"></button>
               <div class="menu-wrap">
                 <button type="button" id="note-settings" class="icon-button" title="Note options" aria-label="Note options" aria-haspopup="menu" aria-expanded="false"></button>
@@ -341,6 +326,11 @@
           </div>
           <input type="text" id="event-title" class="dialog-title" placeholder="Add title" aria-label="Title">
           <p id="event-rescheduled" class="dialog-note" hidden></p>
+          <div id="event-link-bar" class="event-link-bar" hidden>
+            <span id="event-link-label" class="event-link-label"></span>
+            <button type="button" id="event-link-open" class="quiet event-link-open">Open note</button>
+            <button type="button" id="event-link-remove" class="icon-button event-link-remove" title="Unlink note" aria-label="Unlink note">×</button>
+          </div>
           <div class="field-row">
             <label class="check"><input type="checkbox" id="event-allday"> All day</label>
             <span class="spacer"></span>
@@ -377,6 +367,9 @@
             </label>
           </div>
           <div id="event-colors" class="swatches" role="group" aria-label="Colour"></div>
+          <label class="field" id="event-link-picker">Link to note (optional)
+            <select id="event-link-select"></select>
+          </label>
           <textarea id="event-description" placeholder="Description" aria-label="Description"></textarea>
           <fieldset id="event-scope" class="scope" hidden>
             <legend id="event-scope-legend">This is a repeating event. Apply to</legend>

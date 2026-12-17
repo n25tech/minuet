@@ -1,9 +1,9 @@
 /*
- * Calendar: month, week and day views over the user's events and tasks, plus the notes and checklist
- * entries that were added to the calendar (read live from notebook.js, never copied).
+ * Calendar: month, week and day views over the user's events and tasks, including calendar items
+ * linked to notes or checklist entries via `link: { noteId, itemId? }`.
  *
  * Calendar items are { id, type: "event" | "task", title, start, end, allDay, repeat, exdates, moves,
- * done, completed, status, priority, color, description, updatedAt } (formats in calendar-core.js),
+ * done, completed, status, priority, color, description, link?, updatedAt } (formats in calendar-core.js),
  * synced to the backend when signed in (see sync.js) and stored in localStorage otherwise.
  */
 
@@ -26,23 +26,100 @@ class CalendarView {
 		this.cursor = startOfDay(new Date());
 		this.scrollTop = null;   // week/day scroll position, kept across redraws
 		this.editing = null;   // { event, key, start } while an existing event is open in the dialog
+		this.dialogLink = null;   // { noteId, itemId? } while the dialog is linked to a note/entry
+		this._migrating = false;
 		this.store = new SyncedList({
 			endpoint: "/api/storage/calendar",
 			field: "events",
 			localKey: "calendar",
-			onChange: () => this.render(),
+			onChange: () => {
+				this._maybeMigrateLegacyNotes();
+				this.render();
+				document.dispatchEvent(new CustomEvent("minuet:calendar"));
+			},
 		});
 	}
 
 	init() {
 		this._bindDialog();
 		this.store.init();
-		document.addEventListener("minuet:notes", () => this.render());
+		this._maybeMigrateLegacyNotes();
+		document.addEventListener("minuet:notes", () => {
+			this._maybeMigrateLegacyNotes();
+			this.render();
+		});
+		document.addEventListener("minuet:sync", () => this._maybeMigrateLegacyNotes());
 		document.addEventListener("minuet:view", event => { if (event.detail === "calendar") this.render(); });
 		// Keep "today" and the current-time line fresh.
 		setInterval(() => { if (!this.root.closest("[hidden]") && !this.dialog.open) this.render(); }, 60 * 1000);
 		this.render();
+		document.dispatchEvent(new CustomEvent("minuet:calendar"));
 		return this;
+	}
+
+	/* One-time migration of legacy note-stored calendar fields into real linked calendar tasks. */
+	_maybeMigrateLegacyNotes() {
+		if (this._migrating || typeof notebook === "undefined" || !notebook.store) return;
+		const noteDoc = notebook.store.doc;
+		const calDoc = this.store.doc;
+		if ((noteDoc && noteDoc.signedIn && noteDoc.online === null)
+			|| (calDoc && calDoc.signedIn && calDoc.online === null)) return;
+		const result = migrateLegacyNoteTasks(this.store.items, notebook.store.items);
+		if (!result.changedEvents.length && !result.changedNotes.length) return;
+		this._migrating = true;
+		try {
+			if (result.changedEvents.length) this.store.upsert(...result.changedEvents);
+			if (result.changedNotes.length) notebook.store.upsert(...result.changedNotes);
+		} finally {
+			this._migrating = false;
+		}
+	}
+
+	_resolveLink(link) {
+		if (!link) return null;
+		const note = typeof notebook !== "undefined" && notebook.store ? notebook.store.get(link.noteId) : null;
+		if (!note) return { link, missing: true, label: "Linked note not found" };
+		if (link.itemId) {
+			const item = note.type === "list" ? (note.items || []).find(entry => entry.id === link.itemId) : null;
+			if (!item) return { link, note, missingItem: true, label: `${noteHeading(note)} (item removed)` };
+			return { link, note, item, label: `${noteHeading(note)} › ${item.text}` };
+		}
+		return { link, note, label: noteHeading(note) };
+	}
+
+	_syncTaskDoneToNote(event, done) {
+		if (typeof notebook === "undefined" || !notebook.store) return;
+		const { changedNote } = syncCompletionToNote(notebook.store.items, event, done);
+		if (changedNote) {
+			notebook.store.upsert(changedNote);
+			if (typeof notebook.syncDraftFromStore === "function") notebook.syncDraftFromStore(changedNote.id);
+		}
+	}
+
+	/* Sync a checklist item's completion state to any linked non-repeating calendar tasks. */
+	syncChecklistItemDone(noteId, itemId, done) {
+		const { changedEvents } = syncCompletionToEvents(this.store.items, noteId, itemId, done);
+		if (!changedEvents.length) return;
+		this.store.upsert(...changedEvents);
+		if (!done) {
+			const reopenedCommitted = changedEvents.filter(ev => ev.status === "committed" && !ev.allDay).map(ev => ev.id);
+			if (reopenedCommitted.length) settleSchedule(reopenedCommitted);
+		}
+	}
+
+	/* Create a real linked calendar task immediately (used by the Pomodoro quick-add form). */
+	addLinkedTask(link, { title, due, repeat = null, status = "", priority = "", color = null, done = false }) {
+		const task = linkedTaskFromDue(crypto.randomUUID(), { due, repeat, status }, {
+			title,
+			link,
+			priority,
+			done,
+			color: (color && EVENT_COLORS.includes(color) ? color : null) || this._randomColor(),
+		});
+		if (!task) return null;
+		this.store.upsert(task);
+		settleSchedule([task.id]);
+		return task;
 	}
 
 	/* ---------- Navigation ---------- */
@@ -101,21 +178,26 @@ class CalendarView {
 		return picked;
 	}
 
-	/* Everything shown in [start, end): event/task occurrences and calendar to-dos, in one shape. */
+	/* Everything shown in [start, end): event/task occurrences (plus any unmigrated legacy note entries). */
 	occurrences(start, end) {
 		const today = startOfDay(new Date());
-		const items = expandEvents(this.store.items, start, end, today).map(occurrence => ({
-			...occurrence,
-			isTask: occurrence.event.type === "task",
-			done: !!occurrence.done,
-			rolledOver: !!occurrence.rolledOver,
-			title: occurrence.event.title || "(No title)",
-			allDay: !!occurrence.event.allDay,
-			committed: occurrence.event.status === "committed",
-			priority: normalizePriority(occurrence.event.priority),
-			color: EVENT_COLORS.includes(occurrence.event.color) ? occurrence.event.color : this._fallbackColor(occurrence.event.id),
-		}));
-		// Notes, and single checklist entries, that were added to the calendar.
+		const items = expandEvents(this.store.items, start, end, today).map(occurrence => {
+			const link = calendarLinkOf(occurrence.event);
+			return {
+				...occurrence,
+				isTask: occurrence.event.type === "task",
+				done: !!occurrence.done,
+				rolledOver: !!occurrence.rolledOver,
+				title: occurrence.event.title || "(No title)",
+				allDay: !!occurrence.event.allDay,
+				committed: occurrence.event.status === "committed",
+				priority: normalizePriority(occurrence.event.priority),
+				color: EVENT_COLORS.includes(occurrence.event.color) ? occurrence.event.color : this._fallbackColor(occurrence.event.id),
+				link,
+				linked: this._resolveLink(link),
+			};
+		});
+		// Fallback for legacy unmigrated notes while remote sync is still completing.
 		for (const occurrence of expandEvents(notebook.calendarEntries(), start, end, today)) {
 			const entry = occurrence.event;
 			const priority = !entry.item && entry.note ? normalizePriority(entry.note.priority) : "";
@@ -176,6 +258,7 @@ class CalendarView {
 		const parts = [occurrence.title];
 		if (range) parts.push(range);
 		if (occurrence.priority) parts.push(`${CAL_PRIORITY_LABELS[occurrence.priority]} priority`);
+		if (occurrence.linked && !occurrence.linked.missing) parts.push(`Linked to: ${occurrence.linked.label}`);
 		if (occurrence.rolledOver) {
 			const original = parseLocal(occurrence.key).toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
 			parts.push(`Rescheduled from ${original}`);
@@ -186,6 +269,12 @@ class CalendarView {
 
 	_prioDot(priority) {
 		return priority ? el("span", { class: "cal-prio-dot", "aria-hidden": "true" }) : null;
+	}
+
+	_linkBadge(occurrence) {
+		return occurrence.linked && !occurrence.linked.missing
+			? el("span", { class: "cal-link-icon", "aria-hidden": "true" }, icon("notes", 11))
+			: null;
 	}
 
 	_taskCheckbox(occurrence) {
@@ -219,7 +308,7 @@ class CalendarView {
 						this.editEvent(occurrence);
 					}
 				},
-			}, this._taskCheckbox(occurrence), el("span", {}, time + occurrence.title), this._prioDot(occurrence.priority));
+			}, this._taskCheckbox(occurrence), el("span", {}, time + occurrence.title), this._linkBadge(occurrence), this._prioDot(occurrence.priority));
 		}
 		return el("button", {
 			type: "button",
@@ -227,7 +316,7 @@ class CalendarView {
 			dataset,
 			title: this._itemTooltip(occurrence),
 			onclick: event => { event.stopPropagation(); this.editEvent(occurrence); },
-		}, solid ? null : el("span", { class: "cal-dot" }), el("span", {}, time + occurrence.title), this._prioDot(occurrence.priority));
+		}, solid ? null : el("span", { class: "cal-dot" }), el("span", {}, time + occurrence.title), this._linkBadge(occurrence), this._prioDot(occurrence.priority));
 	}
 
 	/* A note (opens the note) or a checklist entry (can be ticked off right here). */
@@ -369,6 +458,7 @@ class CalendarView {
 				short
 					? [el("strong", {}, occurrence.title), el("span", {}, formatTime(occurrence.start))]
 					: el("div", { class: "cal-block-text" }, el("strong", {}, occurrence.title), el("span", {}, range)),
+				this._linkBadge(occurrence),
 				this._prioDot(occurrence.priority));
 		}
 		return el("button", {
@@ -378,13 +468,14 @@ class CalendarView {
 			dataset,
 			title: this._itemTooltip(occurrence, range),
 			onclick: event => { event.stopPropagation(); this.editEvent(occurrence); },
-		}, el("strong", {}, occurrence.title), el("span", {}, short ? formatTime(occurrence.start) : range), this._prioDot(occurrence.priority));
+		}, el("strong", {}, occurrence.title), el("span", {}, short ? formatTime(occurrence.start) : range), this._linkBadge(occurrence), this._prioDot(occurrence.priority));
 	}
 
 	toggleTask(occurrence) {
 		const { event, key, start, end, done } = occurrence;
 		const updated = setTaskDone(event, key, !done, start, end);
 		this.store.upsert(updated);
+		this._syncTaskDoneToNote(updated, !done);
 		if (done && updated.status === "committed" && !updated.allDay) settleSchedule([updated.id]);
 	}
 
@@ -401,6 +492,40 @@ class CalendarView {
 		this._openDialog(null, { type: "task", title: "", description: "", color: this._randomColor(), priority: "", allDay, repeat: null, done: false }, dayStart, end);
 	}
 
+	/* Open the event/task dialog pre-filled to create a calendar item linked to a note or checklist entry. */
+	newLinkedItem(link, { type = "task", title = "", priority = "", color = null, done = false, allDay = true, start = startOfDay(new Date()) } = {}) {
+		const startDate = allDay ? startOfDay(start) : start;
+		const endDate = allDay ? startDate : new Date(startDate.getTime() + 60 * 60 * 1000);
+		const chosenColor = (color && EVENT_COLORS.includes(color) ? color : null) || this._randomColor();
+		this._openDialog(null, {
+			type,
+			title,
+			description: "",
+			color: chosenColor,
+			priority: normalizePriority(priority),
+			allDay,
+			repeat: null,
+			done: !!done,
+			link,
+		}, startDate, endDate);
+	}
+
+	/* Open an existing calendar event/task in the dialog by id (used by linked chips in Notes/Pomodoro). */
+	editEventById(id) {
+		const event = this.store.get(id);
+		if (!event) return;
+		const today = startOfDay(new Date());
+		const { start, end } = eventBounds(event);
+		const rangeStart = start < today ? startOfDay(start) : today;
+		const rangeEnd = addDays(start > today ? startOfDay(start) : today, 2);
+		const found = expandEvents([event], rangeStart, rangeEnd, today)[0];
+		if (found) {
+			this.editEvent(found);
+		} else {
+			this.editEvent({ event, start, end, key: toYMD(start), done: !!event.done, rolledOver: false });
+		}
+	}
+
 	editEvent(occurrence) {
 		const { event, start, end, key, done, rolledOver } = occurrence;
 		// For an all-day event the stored end is its last day, while occurrence.end is the midnight after it.
@@ -411,11 +536,46 @@ class CalendarView {
 		return document.getElementById(`event-${id}`);
 	}
 
+	_populateLinkNotes() {
+		const select = this._field("link-select");
+		if (!select) return;
+		const notes = typeof notebook !== "undefined" && notebook.store
+			? notebook.store.items.filter(note => !note.archived).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))
+			: [];
+		select.replaceChildren(
+			el("option", { value: "" }, "None"),
+			...notes.map(note => el("option", { value: note.id }, noteHeading(note))),
+		);
+		select.value = "";
+	}
+
+	_syncLinkUI() {
+		const bar = this._field("link-bar");
+		const picker = this._field("link-picker");
+		if (!bar || !picker) return;
+		if (this.dialogLink) {
+			const info = this._resolveLink(this.dialogLink);
+			const label = this._field("link-label");
+			label.classList.toggle("missing", !!info.missing);
+			label.replaceChildren(icon("notes", 14), el("span", {}, info.label));
+			this._field("link-open").hidden = !!info.missing;
+			bar.hidden = false;
+			picker.hidden = true;
+		} else {
+			bar.hidden = true;
+			const select = this._field("link-select");
+			if (select) select.value = "";
+			picker.hidden = typeof notebook === "undefined" || !notebook.store || !notebook.store.items.some(note => !note.archived);
+		}
+	}
+
 	_openDialog(editing, event, start, end) {
 		this.editing = editing;
 		this.dialogType = event.type === "task" ? "task" : "event";
 		this.dialogColor = EVENT_COLORS.includes(event.color) ? event.color : this._fallbackColor(event.id);
 		this.dialogPriority = normalizePriority(event.priority);
+		this.dialogLink = calendarLinkOf(event);
+		this._populateLinkNotes();
 		this._field("title").value = event.title || "";
 		this._field("done").checked = editing ? !!editing.done : !!event.done;
 		this._field("allday").checked = !!event.allDay;
@@ -481,6 +641,7 @@ class CalendarView {
 		document.querySelectorAll("#event-colors button").forEach(button => {
 			button.setAttribute("aria-pressed", String(button.dataset.color === this.dialogColor));
 		});
+		this._syncLinkUI();
 	}
 
 	_bindDialog() {
@@ -527,6 +688,29 @@ class CalendarView {
 					this._field("end-time").value = toHM(moved);
 				}
 				this.previousStart = start;
+			});
+		}
+		const linkSelect = this._field("link-select");
+		if (linkSelect) {
+			linkSelect.addEventListener("change", () => {
+				this.dialogLink = linkSelect.value ? { noteId: linkSelect.value } : null;
+				this._syncLinkUI();
+			});
+		}
+		const linkRemove = this._field("link-remove");
+		if (linkRemove) {
+			linkRemove.addEventListener("click", () => {
+				this.dialogLink = null;
+				this._syncLinkUI();
+			});
+		}
+		const linkOpen = this._field("link-open");
+		if (linkOpen) {
+			linkOpen.addEventListener("click", () => {
+				if (!this.dialogLink || typeof notebook === "undefined") return;
+				const link = { ...this.dialogLink };
+				this.dialog.close();
+				notebook.show(link.noteId, link.itemId || null);
 			});
 		}
 		this._field("cancel").addEventListener("click", () => this.dialog.close());
@@ -580,6 +764,7 @@ class CalendarView {
 			status: this._field("status").value === "committed" ? "committed" : "suggested",
 			repeat: freq ? { freq, until: until || null } : null,
 			done: this._field("done").checked,
+			link: this.dialogLink ? { ...this.dialogLink } : null,
 		};
 	}
 
@@ -591,6 +776,7 @@ class CalendarView {
 		const editing = this.editing;
 		const cleanTaskFields = item => {
 			if (!normalizePriority(item.priority)) delete item.priority;
+			if (!calendarLinkOf(item)) delete item.link;
 			if (item.type !== "task") {
 				delete item.done;
 				delete item.completed;
@@ -606,7 +792,7 @@ class CalendarView {
 		// The items this save writes; the last one is the item as edited.
 		let changes;
 		if (!editing) {
-			changes = [cleanTaskFields({ id: crypto.randomUUID(), ...base, exdates: [], ...(isTask && !base.repeat ? { done: false } : {}) })];
+			changes = [cleanTaskFields({ id: crypto.randomUUID(), ...base, exdates: [], ...(isTask && !base.repeat ? { done } : {}) })];
 		} else if (!editing.event.repeat) {
 			const next = { ...editing.event, ...base };
 			if (isTask) {
@@ -646,6 +832,9 @@ class CalendarView {
 			return;
 		}
 		this.store.upsert(...changes);
+		if (edited.type === "task" && !edited.repeat && calendarLinkOf(edited)?.itemId) {
+			this._syncTaskDoneToNote(edited, !!edited.done);
+		}
 		this.dialog.close();
 		settleSchedule([edited.id]);
 	}
@@ -706,6 +895,7 @@ class CalendarView {
 }
 
 const calendarView = new CalendarView().init();
+globalThis.calendarView = calendarView;
 
 const taskTitle = task => task.title || "(No title)";
 
