@@ -27,6 +27,10 @@ const CODE_TTL_MS = 5 * 60 * 1000;
 const ACCESS_TOKEN_DAYS = 90;
 const ACCESS_TOKEN_TTL_SECONDS = ACCESS_TOKEN_DAYS * 24 * 60 * 60;
 const REFRESH_TOKEN_TTL_MS = 180 * 24 * 60 * 60 * 1000;
+const STALE_CLIENT_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+const DCR_WINDOW_MS = 60 * 1000;
+const DCR_MAX_PER_WINDOW = 60;
+const DCR_MAX_CLIENTS = 5000;
 const PKCE_VERIFIER = /^[A-Za-z0-9\-._~]{43,128}$/;
 const PKCE_CHALLENGE = /^[A-Za-z0-9\-_]{43,128}$/;
 
@@ -119,10 +123,9 @@ export function isValidCodeChallenge(challenge) {
     return typeof challenge === 'string' && PKCE_CHALLENGE.test(challenge);
 }
 
+/* Never pre-select full control ("manage") from an untrusted URL scope parameter. */
 export function defaultLevelForScope(scopeString) {
     const requested = new Set(String(scopeString || '').split(/\s+/).filter(Boolean));
-    if (requested.has('manage')) return 'manage';
-    if (requested.has('suggest')) return 'suggest';
     if (requested.has('read') && requested.size === 1) return 'read';
     return 'suggest';
 }
@@ -147,6 +150,21 @@ export async function registerClient(db, body, now = Date.now()) {
     const rawName = typeof body.client_name === 'string' ? body.client_name.trim() : '';
     const fallbackHost = new URL(redirectUris[0]).hostname;
     const clientName = (rawName || fallbackHost || 'AI Assistant').slice(0, 60);
+
+    // Prune unused stale DCR clients and bound registration volume to protect D1.
+    await db.prepare(`DELETE FROM oauth_clients WHERE created_at <= ?
+        AND client_id NOT IN (SELECT client_id FROM oauth_codes)
+        AND client_id NOT IN (SELECT client_id FROM oauth_refresh_tokens)`).bind(now - STALE_CLIENT_TTL_MS).run();
+    const recent = await db.prepare('SELECT COUNT(*) AS count FROM oauth_clients WHERE created_at >= ?')
+        .bind(now - DCR_WINDOW_MS).first();
+    if (recent && recent.count >= DCR_MAX_PER_WINDOW) {
+        throw new OAuthError('temporarily_unavailable', 'Too many client registrations. Try again shortly.', 429);
+    }
+    const total = await db.prepare('SELECT COUNT(*) AS count FROM oauth_clients').first();
+    if (total && total.count >= DCR_MAX_CLIENTS) {
+        throw new OAuthError('temporarily_unavailable', 'Client registration capacity reached.', 503);
+    }
+
     const clientId = randomSecret('mntc_', 18);
     const clientSecret = authMethod === 'none' ? null : randomSecret('mnts_', 32);
     const secretHash = clientSecret ? await sha256Hex(clientSecret) : null;
@@ -182,8 +200,11 @@ export async function getClient(db, clientId) {
 
 /* Parse client_id and optional client_secret from Basic Auth header or form/JSON body. */
 export async function authenticateOAuthClient(db, request, params) {
-    let clientId = params.client_id || '';
-    let clientSecret = params.client_secret || '';
+    const bodyClientId = typeof params.client_id === 'string' ? params.client_id : '';
+    const bodyClientSecret = typeof params.client_secret === 'string' ? params.client_secret : '';
+    let clientId = bodyClientId;
+    let clientSecret = bodyClientSecret;
+    let usedBasic = false;
     const authHeader = request.headers.get('Authorization') || '';
     const basic = authHeader.match(/^Basic\s+(\S+)$/i);
     if (basic) {
@@ -195,14 +216,31 @@ export async function authenticateOAuthClient(db, request, params) {
         }
         const sep = decoded.indexOf(':');
         if (sep === -1) throw new OAuthError('invalid_client', 'Malformed Basic authorization header.', 401);
-        const headerId = decodeURIComponent(decoded.slice(0, sep).replace(/\+/g, ' '));
-        const headerSecret = decodeURIComponent(decoded.slice(sep + 1).replace(/\+/g, ' '));
-        if (clientId && clientId !== headerId) throw new OAuthError('invalid_client', 'Client ID mismatch.', 401);
+        let headerId;
+        let headerSecret;
+        try {
+            headerId = decodeURIComponent(decoded.slice(0, sep).replace(/\+/g, ' '));
+            headerSecret = decodeURIComponent(decoded.slice(sep + 1).replace(/\+/g, ' '));
+        } catch {
+            throw new OAuthError('invalid_client', 'Malformed percent-encoding in Basic authorization header.', 401);
+        }
+        if (bodyClientId && bodyClientId !== headerId) throw new OAuthError('invalid_client', 'Client ID mismatch.', 401);
+        if (bodyClientSecret) throw new OAuthError('invalid_client', 'Multiple client authentication methods used.', 401);
         clientId = headerId;
         clientSecret = headerSecret;
+        usedBasic = true;
     }
     const client = await getClient(db, clientId);
     if (!client) throw new OAuthError('invalid_client', 'Unknown client_id.', 401);
+    if (client.authMethod === 'client_secret_basic' && !usedBasic) {
+        throw new OAuthError('invalid_client', 'Client must authenticate using HTTP Basic authentication.', 401);
+    }
+    if (client.authMethod === 'client_secret_post' && usedBasic) {
+        throw new OAuthError('invalid_client', 'Client must authenticate using client_secret_post.', 401);
+    }
+    if (client.authMethod === 'none' && (usedBasic || bodyClientSecret)) {
+        throw new OAuthError('invalid_client', 'Public client must not send a client_secret.', 401);
+    }
     if (client.clientSecretHash) {
         if (!clientSecret || await sha256Hex(clientSecret) !== client.clientSecretHash) {
             throw new OAuthError('invalid_client', 'Invalid client_secret.', 401);
@@ -278,7 +316,19 @@ export async function exchangeRefreshToken(db, { client, refreshToken }, now = D
     const row = await db.prepare(`SELECT r.api_token_id, r.client_id, r.user_id, r.scopes, r.client_name, r.expires_at, r.revoked_at, t.revoked_at AS api_revoked_at
         FROM oauth_refresh_tokens r JOIN api_tokens t ON t.id = r.api_token_id
         WHERE r.token_hash = ?`).bind(tokenHash).first();
-    if (!row || row.revoked_at || row.api_revoked_at || row.expires_at <= now || row.client_id !== client.clientId) {
+    if (!row || row.client_id !== client.clientId) {
+        throw new OAuthError('invalid_grant', 'Refresh token is invalid, expired, or revoked.');
+    }
+    // OAuth 2.1 Section 4.3.1 reuse detection: replaying an already-rotated refresh token
+    // indicates possible theft, so revoke all active tokens and refresh tokens for this grant.
+    if (row.revoked_at) {
+        await db.prepare(`UPDATE api_tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL
+            AND id IN (SELECT api_token_id FROM oauth_refresh_tokens WHERE user_id = ? AND client_id = ?)`).bind(now, row.user_id, row.user_id, row.client_id).run();
+        await db.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE user_id = ? AND client_id = ? AND revoked_at IS NULL')
+            .bind(now, row.user_id, row.client_id).run();
+        throw new OAuthError('invalid_grant', 'Refresh token was already used; grant revoked for security.');
+    }
+    if (row.api_revoked_at || row.expires_at <= now) {
         throw new OAuthError('invalid_grant', 'Refresh token is invalid, expired, or revoked.');
     }
     const rotated = await db.prepare('UPDATE oauth_refresh_tokens SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL')

@@ -8,11 +8,13 @@ import { TOOLS, describeOutcome } from './_lib/tools.js';
  * with plain JSON, there are no sessions or server-sent streams). It lets an AI assistant read
  * and change the user's notes, to-dos and calendar through the tools in _lib/tools.js.
  *
- * Authentication is a personal access token created in the app (Settings), sent as
- * "Authorization: Bearer mnt_..." or, for clients that only take a URL, as "?token=mnt_...".
+ * Authentication is an OAuth 2.1 or personal access token sent strictly as
+ * "Authorization: Bearer mnt_...".
  * The token's scopes decide which tools are offered and allowed.
  */
 const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
+const MAX_MCP_BODY_BYTES = 512 * 1024;
+const MAX_BATCH_SIZE = 20;
 const SERVER_INFO = { name: 'minuet', title: 'Minuet', version: '1.0.0' };
 const INSTRUCTIONS = 'Minuet is the user\'s notes, to-do list and calendar. Call get_context first: it gives the current local time, '
     + 'the time zone, what this token may do and the scheduling rules. All times are the user\'s local wall-clock time '
@@ -100,9 +102,13 @@ async function handle(ctx, message) {
 export async function onRequestPost(context) {
     const auth = await authenticateToken(context);
     if (!auth) return unauthorized(context.request);
+    const rawBody = await context.request.text();
+    if (new TextEncoder().encode(rawBody).length > MAX_MCP_BODY_BYTES) {
+        return Response.json(rpcError(null, -32600, 'Request payload too large'), { status: 413 });
+    }
     let body;
     try {
-        body = JSON.parse(await context.request.text());
+        body = JSON.parse(rawBody);
     } catch {
         return Response.json(rpcError(null, -32700, 'Parse error'), { status: 400 });
     }
@@ -111,6 +117,9 @@ export async function onRequestPost(context) {
     const ctx = { db, userId: auth.userId, auth, actor: auth.name, timezone, now: localNow(timezone) };
 
     if (Array.isArray(body)) {
+        if (body.length > MAX_BATCH_SIZE) {
+            return Response.json(rpcError(null, -32600, `Batch size exceeds limit of ${MAX_BATCH_SIZE}`), { status: 400 });
+        }
         const replies = [];
         for (const message of body) {   // in order: later calls may depend on earlier ones
             const reply = await handle(ctx, message);

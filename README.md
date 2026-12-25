@@ -38,9 +38,9 @@ Dates and times are stored as local wall-clock values with no time zone.
 Minuet has a [Model Context Protocol](https://modelcontextprotocol.io) server at `/api/mcp`, so an AI assistant
 can read and change your notes, to-dos and calendar and help with scheduling.
 
-1. Sign in, open **Settings**, check your time zone, and create an access token.
-2. Give the assistant the server address and the token. Either send the token as
-   `Authorization: Bearer mnt_...`, or use the address with `?token=mnt_...` for assistants that only take a URL.
+1. Sign in, open **Settings**, check your time zone, and connect via OAuth 2.1 (or create a personal access token).
+2. Give the assistant the server address (`https://minuet.n25tech.com/api/mcp`) and send the token via
+   `Authorization: Bearer mnt_...`.
    For Claude Code: `claude mcp add --transport http minuet https://minuet.n25tech.com/api/mcp --header "Authorization: Bearer mnt_..."`
 
 A token has one of three access levels:

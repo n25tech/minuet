@@ -20,6 +20,18 @@ window.minuetAuth = { user: null, sessionExpired: () => setCurrentUser(null), do
  * sessionExpired() signs them out then.
  */
 const KNOWN_USER_KEY = "auth_user";
+const PENDING_SIGNOUT_KEY = "auth_pending_signout";
+
+function hasPendingSignout() {
+    try { return localStorage.getItem(PENDING_SIGNOUT_KEY) === "1"; } catch { return false; }
+}
+
+function setPendingSignout(pending) {
+    try {
+        if (pending) localStorage.setItem(PENDING_SIGNOUT_KEY, "1");
+        else localStorage.removeItem(PENDING_SIGNOUT_KEY);
+    } catch { /* storage blocked */ }
+}
 
 function rememberUser(user) {
     try {
@@ -46,6 +58,13 @@ function setCurrentUser(user) {
 
 /* Ask the server who is signed in. Returns the user, null when signed out, or undefined when it couldn't tell. */
 async function checkSession() {
+    if (hasPendingSignout()) {
+        try {
+            const del = await fetch(`${originDomain}/api/auth/session`, { method: "DELETE", credentials: "include" });
+            if (del.ok) setPendingSignout(false);
+        } catch { /* still offline; remain signed out locally and retry later */ }
+        return null;
+    }
     try {
         const response = await fetch(`${originDomain}/api/auth/session`, { credentials: "include", cache: "no-store" });
         if (!response.ok) return undefined;
@@ -79,13 +98,14 @@ async function handleCredentialResponse(response) {
         const resp = await fetch(`${originDomain}/api/auth/callback`, {
             method: "POST",
             credentials: "include",
-            headers: { "Content-Type": "application/x-www-form-urlencoded" },
-            body: "credential=" + encodeURIComponent(response.credential)
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ credential: response.credential })
         });
         if (!resp.ok) {
             console.error("Sign-in failed", resp.status, await resp.text());
             return;
         }
+        setPendingSignout(false);
         closeSigninMenu();
         setCurrentUser(await resp.json());
     } catch (error) {
@@ -116,7 +136,7 @@ function syncedKeys(user) {
     return userKeys(user, "synced");
 }
 
-async function signOut() {
+async function signOut({ all = false } = {}) {
     await Promise.all(window.minuetAuth.docs.map(doc => doc.settle()));
     const user = window.minuetAuth.user;
     const unsynced = user ? unsyncedKeys(user) : [];
@@ -126,14 +146,32 @@ async function signOut() {
         cachedKeys(user).forEach(key => localStorage.removeItem(key));
         syncedKeys(user).forEach(key => localStorage.removeItem(key));
     }
+    if (typeof caches !== "undefined" && typeof caches.delete === "function") {
+        caches.delete("html-cache").catch(() => {});
+    }
+    let serverSignedOut = false;
     try {
-        await fetch(`${originDomain}/api/auth/session`, { method: "DELETE", credentials: "include" });
+        const resp = await fetch(`${originDomain}/api/auth/session${all ? "?all=1" : ""}`, { method: "DELETE", credentials: "include" });
+        serverSignedOut = !!(resp && resp.ok);
     } catch (error) {
         console.error("Sign-out request failed", error);
+    }
+    if (!serverSignedOut) {
+        setPendingSignout(true);
+        if (typeof toast === "function") {
+            toast(["Signed out locally. Could not reach the server to revoke the session cookie; it will be revoked automatically once back online."]);
+        }
+    } else {
+        setPendingSignout(false);
     }
     if (typeof google !== "undefined" && google.accounts) google.accounts.id.disableAutoSelect();
     closeSigninMenu();
     setCurrentUser(null);
+}
+
+function signOutAll() {
+    if (typeof confirm === "function" && !confirm("Sign out of Minuet on all devices?")) return Promise.resolve();
+    return signOut({ all: true });
 }
 
 function overallSyncStatus() {
@@ -314,8 +352,20 @@ window.onGoogleLibraryLoad = () => {
 
 // Start with the last remembered account so cached notes can render immediately,
 // while checkSession() confirms the session in the background.
-window.minuetAuth.user = knownUser();
+window.minuetAuth.user = hasPendingSignout() ? null : knownUser();
 renderAuthUI();
+
+(() => {
+    const bindClick = (id, fn) => {
+        const node = document.getElementById(id);
+        if (node && typeof node.addEventListener === "function") node.addEventListener("click", fn);
+    };
+    bindClick("signin-toggle", () => toggleSigninMenu());
+    bindClick("sync-now-button", () => syncNow());
+    bindClick("sync-banner-button", () => syncNow());
+    bindClick("signout-button", () => signOut());
+    bindClick("signout-all-button", () => signOutAll());
+})();
 
 // Resolves once the initial session check has finished; data modules wait on this.
 window.minuetAuth.ready = refreshSession();

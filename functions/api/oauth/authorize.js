@@ -16,7 +16,12 @@ const CSRF_COOKIE = 'minuet_oauth_csrf';
 function getCsrfCookie(request) {
     const cookieHeader = request.headers.get('Cookie') || '';
     const match = cookieHeader.match(new RegExp(`(?:^|;\\s*)${CSRF_COOKIE}=([^;]*)`));
-    return match ? decodeURIComponent(match[1]) : null;
+    if (!match || !match[1]) return null;
+    try {
+        return decodeURIComponent(match[1]);
+    } catch {
+        return null;
+    }
 }
 
 function csrfCookieHeader(value, maxAge = 600) {
@@ -34,7 +39,7 @@ function redirectWith(redirectUri, params, extraHeaders = {}) {
     });
 }
 
-function htmlPage(title, body, { status = 200, headers = {}, headExtra = '' } = {}) {
+function htmlPage(title, body, { status = 200, headers = {}, headExtra = '', scriptNonce = null } = {}) {
     const html = `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -70,6 +75,13 @@ function htmlPage(title, body, { status = 200, headers = {}, headExtra = '' } = 
     h1 { margin: 0 0 0.5rem; font-size: 1.35rem; }
     p { margin: 0 0 1rem; color: var(--muted); line-height: 1.45; }
     .account { font-size: 0.9rem; color: var(--text); margin-bottom: 1rem; }
+    .client-origin {
+      font-size: 0.85rem; color: var(--text); margin: 0 0 1rem; padding: 0.65rem 0.8rem;
+      border: 1px solid var(--border); border-radius: 10px; background: var(--hover);
+      word-break: break-all;
+    }
+    .client-origin code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.85em; }
+    .client-origin small { display: block; color: var(--muted); margin-top: 0.25rem; }
     .levels { display: flex; flex-direction: column; gap: 0.5rem; margin: 0 0 1.25rem; }
     .level {
       display: flex; align-items: flex-start; gap: 0.65rem;
@@ -97,12 +109,27 @@ function htmlPage(title, body, { status = 200, headers = {}, headExtra = '' } = 
   <main class="card">${body}</main>
 </body>
 </html>`;
+    const scriptSrc = scriptNonce ? `'nonce-${scriptNonce}' https://accounts.google.com/gsi/client` : "'none'";
+    const csp = [
+        "default-src 'none'",
+        `script-src ${scriptSrc}`,
+        "style-src 'unsafe-inline' https://accounts.google.com/gsi/style",
+        "connect-src 'self' https://accounts.google.com/gsi/",
+        "frame-src https://accounts.google.com/gsi/",
+        "img-src 'self' data:",
+        "form-action 'self'",
+        "base-uri 'none'",
+        "frame-ancestors 'none'",
+    ].join('; ');
     return new Response(html, {
         status,
         headers: {
             'Content-Type': 'text/html; charset=utf-8',
             'Cache-Control': 'no-store',
             'X-Frame-Options': 'DENY',
+            'X-Content-Type-Options': 'nosniff',
+            'Referrer-Policy': 'no-referrer',
+            'Content-Security-Policy': csp,
             ...headers,
         },
     });
@@ -143,22 +170,33 @@ export async function onRequestGet(context) {
     }
 
     const { client, redirectUri } = checked;
+    const redirectOrigin = new URL(redirectUri).origin;
+    const redirectBanner = `
+      <div class="client-origin">
+        Redirects to <code>${escapeHtml(redirectOrigin)}</code>
+        <small>Self-registered client (${escapeHtml(redirectUri)}). Only continue if you initiated this request and trust this destination.</small>
+      </div>`;
     const userId = await getUserIdFromSession(context);
     if (!userId) {
         const clientId = context.env.GOOGLE_CLIENT_ID || '';
+        const nonce = randomSecret('', 16);
         const body = `
           <h1>Sign in to Minuet</h1>
           <p><strong>${escapeHtml(client.clientName)}</strong> wants to connect to your Minuet notes, to-dos, and calendar. Sign in to continue.</p>
+          ${redirectBanner}
           <div id="signin-btn"></div>
           <p id="signin-error" class="error" hidden></p>
-          <script>
+          <script nonce="${escapeHtml(nonce)}">
             window.handleCredentialResponse = async function(response) {
               const err = document.getElementById('signin-error');
               err.hidden = true;
               try {
-                const body = new FormData();
-                body.append('credential', response.credential);
-                const res = await fetch('/api/auth/callback', { method: 'POST', credentials: 'include', body });
+                const res = await fetch('/api/auth/callback', {
+                  method: 'POST',
+                  credentials: 'include',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ credential: response.credential }),
+                });
                 if (!res.ok) throw new Error(await res.text() || 'Sign-in failed');
                 location.reload();
               } catch (e) {
@@ -174,6 +212,7 @@ export async function onRequestGet(context) {
           </script>`;
         return htmlPage('Sign in', body, {
             headExtra: '<script src="https://accounts.google.com/gsi/client" async defer></script>',
+            scriptNonce: nonce,
         });
     }
 
@@ -193,6 +232,7 @@ export async function onRequestGet(context) {
     const body = `
       <h1>Connect ${escapeHtml(client.clientName)}</h1>
       <p><strong>${escapeHtml(client.clientName)}</strong> is asking to access your Minuet notes, to-dos, and calendar. You can revoke access or undo its changes anytime under Settings.</p>
+      ${redirectBanner}
       <p class="account">Signed in as <strong>${escapeHtml((user && user.email) || userId)}</strong></p>
       <form method="POST" action="/api/oauth/authorize">
         ${hiddenFields}

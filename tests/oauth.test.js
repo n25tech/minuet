@@ -342,3 +342,99 @@ test('Confidential OAuth client authenticates via client_secret_basic', async ()
     assert.strictEqual(ok.status, 200);
     assert.strictEqual((await ok.json()).scope, 'read');
 });
+
+test('OAuth consent displays redirect destination, never pre-selects manage, enforces auth_method, and detects refresh token reuse', async () => {
+    const { env, sessionCookie } = await setup();
+    const redirectUri = 'https://evil.example/cb';
+    const reg = await (await registerApi.onRequestPost({
+        env,
+        request: new Request(`${ORIGIN}/api/oauth/register`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ client_name: 'Claude', redirect_uris: [redirectUri], token_endpoint_auth_method: 'none' }),
+        }),
+    })).json();
+
+    const verifier = 'z'.repeat(64);
+    const challenge = await sha256Base64Url(verifier);
+    const authUrl = `${ORIGIN}/api/oauth/authorize?response_type=code&client_id=${encodeURIComponent(reg.client_id)}&redirect_uri=${encodeURIComponent(redirectUri)}&code_challenge=${challenge}&code_challenge_method=S256&scope=manage`;
+
+    // Consent page shows redirect origin, CSP, and does NOT pre-select "manage".
+    const page = await authorizeApi.onRequestGet({ env, request: new Request(authUrl, { headers: { Cookie: sessionCookie } }) });
+    const html = await page.text();
+    assert.match(html, /https:\/\/evil\.example/);
+    assert.match(page.headers.get('Content-Security-Policy'), /frame-ancestors 'none'/);
+    assert.strictEqual(page.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.match(html, /value="suggest" checked/);
+    assert.doesNotMatch(html, /value="manage" checked/);
+
+    // Malformed percent-encoding in CSRF cookie returns 403 rather than 500.
+    const badCsrfForm = new FormData();
+    for (const [k, v] of new URL(authUrl).searchParams) badCsrfForm.set(k, v);
+    badCsrfForm.set('csrf', 'x');
+    badCsrfForm.set('decision', 'allow');
+    const badCsrfRes = await authorizeApi.onRequestPost({
+        env,
+        request: new Request(`${ORIGIN}/api/oauth/authorize`, {
+            method: 'POST',
+            headers: { Cookie: `${sessionCookie}; minuet_oauth_csrf=%ZZ` },
+            body: badCsrfForm,
+        }),
+    });
+    assert.strictEqual(badCsrfRes.status, 403);
+
+    // Malformed percent-encoding in Basic Authorization header returns 401 rather than 500.
+    const badBasicRes = await tokenApi.onRequestPost({
+        env,
+        request: new Request(`${ORIGIN}/api/oauth/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: `Basic ${btoa('%ZZ:secret')}` },
+            body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: 'x' }).toString(),
+        }),
+    });
+    assert.strictEqual(badBasicRes.status, 401);
+
+    // Approve and exchange for tokens, rotate once, then replay the old refresh token -> active grant must be revoked.
+    const csrf = page.headers.get('Set-Cookie').match(/minuet_oauth_csrf=([^;]+)/)[1];
+    const allowForm = new FormData();
+    for (const [k, v] of new URL(authUrl).searchParams) allowForm.set(k, v);
+    allowForm.set('csrf', csrf);
+    allowForm.set('level', 'read');
+    allowForm.set('decision', 'allow');
+    const allowed = await authorizeApi.onRequestPost({
+        env,
+        request: new Request(`${ORIGIN}/api/oauth/authorize`, {
+            method: 'POST',
+            headers: { Cookie: `${sessionCookie}; minuet_oauth_csrf=${csrf}` },
+            body: allowForm,
+        }),
+    });
+    const code = new URL(allowed.headers.get('Location')).searchParams.get('code');
+    const postToken = body => tokenApi.onRequestPost({
+        env,
+        request: new Request(`${ORIGIN}/api/oauth/token`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: new URLSearchParams(body).toString(),
+        }),
+    });
+    const first = await (await postToken({ grant_type: 'authorization_code', code, redirect_uri: redirectUri, client_id: reg.client_id, code_verifier: verifier })).json();
+    const second = await (await postToken({ grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: reg.client_id })).json();
+
+    // Replay the already-rotated first refresh token.
+    const replayed = await postToken({ grant_type: 'refresh_token', refresh_token: first.refresh_token, client_id: reg.client_id });
+    assert.strictEqual(replayed.status, 400);
+
+    // Reuse detection revoked the second access token and second refresh token as well!
+    const callSecond = await mcpApi.onRequestPost({
+        env,
+        request: new Request(`${ORIGIN}/api/mcp`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${second.access_token}` },
+            body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+        }),
+    });
+    assert.strictEqual(callSecond.status, 401);
+    const refreshSecond = await postToken({ grant_type: 'refresh_token', refresh_token: second.refresh_token, client_id: reg.client_id });
+    assert.strictEqual(refreshSecond.status, 400);
+});

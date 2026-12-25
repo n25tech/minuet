@@ -14,6 +14,9 @@ import { TODO_NOTE_ID, DIARY_NOTE_ID, newDefaultNote, legacyTodoItems, noteTasks
 const notebookStore = jsonListStore('notebook_state', 'notes');
 const calendarStore = jsonListStore('calendar_state', 'events');
 const MAX_HISTORY = 200;
+const MAX_NOTES_BYTES = 1024 * 1024;
+const MAX_EVENTS_BYTES = 256 * 1024;
+const byteLength = value => new TextEncoder().encode(JSON.stringify(value)).length;
 
 /* A problem with the request itself (bad input, not allowed, conflict) - reported to the caller as is. */
 export class ToolError extends Error {}
@@ -104,9 +107,18 @@ export async function mutate(db, userId, actor, change, today) {
         }));
         if (!changes.length) return { result, adjustments, historyId: null };
 
-        const savedNotes = !changes.some(c => c.kind === 'note') || await notebookStore.save(db, userId, notes, workspace.versions.notes);
+        const notesChanged = changes.some(c => c.kind === 'note');
+        const eventsChanged = changes.some(c => c.kind === 'event');
+        if (notesChanged && byteLength(notes) > MAX_NOTES_BYTES) {
+            throw new ToolError('Notebook storage limit reached (1 MB). Delete or trim some notes first.');
+        }
+        if (eventsChanged && byteLength(events) > MAX_EVENTS_BYTES) {
+            throw new ToolError('Calendar storage limit reached (256 KB). Delete old events first.');
+        }
+
+        const savedNotes = !notesChanged || await notebookStore.save(db, userId, notes, workspace.versions.notes);
         if (!savedNotes) continue;   // a device saved first: start again from its version
-        const savedEvents = !changes.some(c => c.kind === 'event') || await calendarStore.save(db, userId, events, workspace.versions.events);
+        const savedEvents = !eventsChanged || await calendarStore.save(db, userId, events, workspace.versions.events);
         if (!savedEvents) continue;  // the notes are saved; re-running the change on them is harmless
 
         const historyId = crypto.randomUUID();

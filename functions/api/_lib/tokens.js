@@ -64,14 +64,13 @@ export async function revokeToken(db, userId, id) {
 }
 
 /*
- * The token a request carries - "Authorization: Bearer mnt_..." or, for clients that can only be
- * given a URL, "?token=mnt_..." - as { userId, tokenId, name, scopes }, or null when it is
- * missing, unknown, revoked or expired.
+ * The token a request carries - strictly via "Authorization: Bearer mnt_..." - as
+ * { userId, tokenId, name, scopes }, or null when it is missing, unknown, revoked or expired.
  */
 export async function authenticateToken(context) {
     const header = context.request.headers.get('Authorization') || '';
     const bearer = header.match(/^Bearer\s+(\S+)$/i);
-    const token = bearer ? bearer[1] : new URL(context.request.url).searchParams.get('token');
+    const token = bearer ? bearer[1] : null;
     if (!token || !token.startsWith(TOKEN_PREFIX)) return null;
     const db = context.env.db;
     const row = await db.prepare(`SELECT id, user_id, name, scopes, expires_at, last_used_at FROM api_tokens

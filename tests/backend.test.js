@@ -236,17 +236,59 @@ test('Production does not trust localhost origins (any local dev server could ot
 
 const CLIENT_ID = 'test-client.apps.googleusercontent.com';
 
-// Stub Google's tokeninfo endpoint: the "token" string is a JSON blob of the claims to return.
-async function signIn(env, claims) {
+const b64u = bytes => Buffer.from(bytes).toString('base64').replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64uJson = obj => b64u(new TextEncoder().encode(JSON.stringify(obj)));
+
+let testKeyPairPromise;
+async function getTestKeyPair() {
+    if (!testKeyPairPromise) {
+        testKeyPairPromise = (async () => {
+            const pair = await crypto.subtle.generateKey(
+                { name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' },
+                true,
+                ['sign', 'verify'],
+            );
+            const jwk = await crypto.subtle.exportKey('jwk', pair.publicKey);
+            return { privateKey: pair.privateKey, jwk: { ...jwk, kid: 'test-kid-1', alg: 'RS256', use: 'sig' } };
+        })();
+    }
+    return testKeyPairPromise;
+}
+
+async function signJwt(claims, { kid = 'test-kid-1', alg = 'RS256', corruptSignature = false } = {}) {
+    const { privateKey } = await getTestKeyPair();
+    const header = b64uJson({ alg, typ: 'JWT', kid });
+    const nowSec = Math.floor(Date.now() / 1000);
+    const payload = b64uJson({
+        iss: 'https://accounts.google.com',
+        aud: CLIENT_ID,
+        email_verified: true,
+        exp: nowSec + 3600,
+        iat: nowSec,
+        ...claims,
+    });
+    const input = new TextEncoder().encode(`${header}.${payload}`);
+    const sig = new Uint8Array(await crypto.subtle.sign('RSASSA-PKCS1-v1_5', privateKey, input));
+    if (corruptSignature) sig[0] ^= 0xff;
+    return `${header}.${payload}.${b64u(sig)}`;
+}
+
+// Stub Google's JWKS endpoint with our test RSA public key.
+async function signIn(env, claims, jwtOptions = {}) {
+    const { jwk } = await getTestKeyPair();
+    const idToken = await signJwt(claims, jwtOptions);
+    callbackApi.clearGoogleJwksCache();
     const realFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
-        assert.ok(String(url).startsWith('https://oauth2.googleapis.com/tokeninfo?id_token='));
-        const token = decodeURIComponent(String(url).split('id_token=')[1]);
-        return Response.json({ aud: CLIENT_ID, email_verified: 'true', ...JSON.parse(token) });
+        assert.strictEqual(String(url), 'https://www.googleapis.com/oauth2/v3/certs');
+        return Response.json({ keys: [jwk] }, { headers: { 'Cache-Control': 'public, max-age=3600' } });
     };
     try {
-        const body = new URLSearchParams({ credential: JSON.stringify(claims) });
-        const request = new Request('https://minuet.n25tech.com/api/auth/callback', { method: 'POST', body });
+        const request = new Request('https://minuet.n25tech.com/api/auth/callback', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ credential: idToken }),
+        });
         const res = await callbackApi.onRequestPost({ env: { ...env, GOOGLE_CLIENT_ID: CLIENT_ID }, request });
         return { res, data: res.ok ? await res.json() : await res.text() };
     } finally {
@@ -289,11 +331,60 @@ test('A different Google account with a reassigned email cannot take over the ol
     assert.strictEqual(rows[0].google_sub, 'g-owner');
 });
 
-test('Sign-in rejects tokens for another app or with an unverified email', async () => {
+test('Sign-in rejects tokens for another app, wrong issuer, expired, bad signature, or unverified email, and requires JSON', async () => {
     const { env } = await makeEnv(null);
     assert.strictEqual((await signIn(env, { sub: 'g-1', email: 'a@example.com', aud: 'other-app' })).res.status, 401);
-    assert.strictEqual((await signIn(env, { sub: 'g-1', email: 'a@example.com', email_verified: 'false' })).res.status, 401);
+    assert.strictEqual((await signIn(env, { sub: 'g-1', email: 'a@example.com', email_verified: false })).res.status, 401);
+    assert.strictEqual((await signIn(env, { sub: 'g-1', email: 'a@example.com', iss: 'https://evil.example' })).res.status, 401);
+    assert.strictEqual((await signIn(env, { sub: 'g-1', email: 'a@example.com', exp: Math.floor(Date.now() / 1000) - 300 })).res.status, 401);
+    assert.strictEqual((await signIn(env, { sub: 'g-1', email: 'a@example.com' }, { corruptSignature: true })).res.status, 401);
+    const formReq = new Request('https://minuet.n25tech.com/api/auth/callback', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'credential=abc',
+    });
+    assert.strictEqual((await callbackApi.onRequestPost({ env: { ...env, GOOGLE_CLIENT_ID: CLIENT_ID }, request: formReq })).status, 415);
     assert.deepStrictEqual(usersRows(env), []);
+});
+
+test('Sessions enforce an absolute 90-day maximum lifetime, handle malformed cookies, and support signing out all devices', async () => {
+    const env = { db: new SqliteD1Database(), sessions: new MockKVNamespace() };
+    env.db.addUser('u');
+    // Malformed percent-encoding in Cookie does not throw.
+    assert.strictEqual(await getUserIdFromSession({ env, request: cookieRequest('minuet_session=%ZZ') }), null);
+
+    const start = 1_000 * DAY;
+    const { sessionId } = await createSession({ env }, 'u', start);
+    const request = cookieRequest(`minuet_session=${sessionId}`);
+    let now = start;
+    // Renew every 10 days up to day 80: stays valid.
+    for (let i = 0; i < 8; i++) {
+        now += 10 * DAY;
+        const { userId } = await renewSession({ env, request }, now);
+        assert.strictEqual(userId, 'u');
+    }
+    // Past the 90-day absolute cap: expired even though recently renewed.
+    now = start + 90 * DAY + 1;
+    assert.strictEqual(await getUserIdFromSession({ env, request }, now), null);
+
+    // Sign out all devices revokes every session for the user.
+    const s1 = await createSession({ env }, 'u');
+    const s2 = await createSession({ env }, 'u');
+    const reqAll = new Request('http://localhost/api/auth/session?all=1', {
+        method: 'DELETE',
+        headers: { Cookie: `minuet_session=${s1.sessionId}` },
+    });
+    const res = await sessionApi.onRequestDelete({ env, request: reqAll });
+    assert.strictEqual(res.status, 200);
+    assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
+    assert.strictEqual(await getUserIdFromSession({ env, request: cookieRequest(`minuet_session=${s1.sessionId}`) }), null);
+    assert.strictEqual(await getUserIdFromSession({ env, request: cookieRequest(`minuet_session=${s2.sessionId}`) }), null);
+});
+
+test('Middleware attaches nosniff and Cache-Control: no-store to API responses', async () => {
+    const { res } = await runMiddleware('GET', 'https://minuet.n25tech.com');
+    assert.strictEqual(res.headers.get('X-Content-Type-Options'), 'nosniff');
+    assert.strictEqual(res.headers.get('Cache-Control'), 'no-store');
 });
 
 test('Todo list loads empty for a user with no saved state', async () => {

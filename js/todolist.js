@@ -30,6 +30,10 @@ class TodoList {
 		});
 		const picker = document.getElementById("pomodoro-list");
 		if (picker) picker.addEventListener("change", () => this.selectList(picker.value));
+		const clearBtn = document.getElementById("todo-clear-completed");
+		if (clearBtn && typeof clearBtn.addEventListener === "function") {
+			clearBtn.addEventListener("click", () => this.clearCompleted());
+		}
 		document.addEventListener("minuet:notes", () => this.displayList());
 		document.addEventListener("minuet:calendar", () => this.displayList());
 		this.displayList();

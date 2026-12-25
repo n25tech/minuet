@@ -34,9 +34,12 @@ function renderMarkdown(text) {
         cache.delete(text);   // re-added below as the most recently used
     } else {
         template = document.createElement('template');
-        // Belt and braces: markdown-it already escapes HTML; this makes sure nothing unsafe gets through.
+        // Belt and braces: markdown-it already escapes HTML and disables images; DOMPurify guarantees nothing unsafe gets through.
         // (Content parsed into a <template> is inert.)
-        template.innerHTML = DOMPurify.sanitize(markdownToHtml(text), { ADD_ATTR: ['target'] });
+        template.innerHTML = DOMPurify.sanitize(markdownToHtml(text), {
+            ADD_ATTR: ['target'],
+            FORBID_TAGS: ['img', 'picture', 'source', 'audio', 'video', 'iframe', 'object', 'embed'],
+        });
         if (cache.size >= CACHE_SIZE) cache.delete(cache.keys().next().value);
     }
     cache.set(text, template);
