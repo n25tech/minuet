@@ -23,6 +23,8 @@ function makeNode(tag = 'div', props = {}) {
         innerHTML: '',
         placeholder: '',
         title: '',
+        scrollTop: 0,
+        scrollHeight: 600,
         children: [],
         listeners: {},
         focused: 0,
@@ -53,6 +55,7 @@ function makeNode(tag = 'div', props = {}) {
             for (const entry of list.filter(e => e.capture)) entry.fn(event);
             for (const entry of list.filter(e => !e.capture)) entry.fn(event);
         },
+        click() { this.dispatch('click', { target: this }); },
         append(...items) {
             for (const item of items.flat().filter(Boolean)) {
                 if (typeof item === 'object') item.parent = this;
@@ -67,6 +70,7 @@ function makeNode(tag = 'div', props = {}) {
             let cur = this;
             while (cur) {
                 if (sel === '.note-card' && cur.classList.contains('note-card')) return cur;
+                if (sel === '.note-item' && cur.classList.contains('note-item')) return cur;
                 if (sel === '.cm-editor' && cur.classList.contains('cm-editor')) return cur;
                 if (sel === '#note-panel-labels' && cur.id === 'note-panel-labels') return cur;
                 if (sel === '#note-items' && cur.id === 'note-items') return cur;
@@ -74,10 +78,27 @@ function makeNode(tag = 'div', props = {}) {
             }
             return null;
         },
+        getBoundingClientRect: () => ({ top: 0, bottom: 20, height: 20 }),
         querySelector(sel) {
             if (sel === '[data-notes-view="active"]') return this.children.find(c => c.dataset?.notesView === 'active') || null;
             if (sel === '[data-notes-view="archived"]') return this.children.find(c => c.dataset?.notesView === 'archived') || null;
             if (sel === '[aria-pressed="true"]') return this.children.find(c => c.attrs?.['aria-pressed'] === 'true') || null;
+            const itemMatch = sel.match(/^\.note-item\[data-item-id="([^"]+)"\]$/);
+            if (itemMatch) return this.children.find(c => c.dataset?.itemId === itemMatch[1]) || null;
+            const inputMatch = sel.match(/^\[data-item-id="([^"]+)"\] input\[type="text"\]$/);
+            if (inputMatch) {
+                const row = this.children.find(c => c.dataset?.itemId === inputMatch[1]);
+                const findInput = node => {
+                    if (!node || !node.children) return null;
+                    for (const child of node.children) {
+                        if (child.tag === 'input' && child.attrs?.type === 'text') return child;
+                        const nested = findInput(child);
+                        if (nested) return nested;
+                    }
+                    return null;
+                };
+                return findInput(row);
+            }
             return null;
         },
         querySelectorAll(sel) {
@@ -123,17 +144,28 @@ function collectText(node) {
     return (node.textContent || '') + (node.children || []).map(collectText).join('');
 }
 
-function setupNotebookEnv({ initialNotes, signedIn = true, serverVersion = 1, online = true, wide = true, userAgent = '', touchOnly = false } = {}) {
+function setupNotebookEnv({
+    initialNotes,
+    signedIn = true,
+    serverVersion = 1,
+    online = true,
+    wide = true,
+    userAgent = '',
+    touchOnly = false,
+    vimActive = false,
+} = {}) {
     const ids = [
-        'notes-grid', 'notes-labels', 'notes-search', 'notes-search-icon', 'notes-view', 'notes-sync-status',
+        'notes-grid', 'notes-labels', 'notes-search', 'notes-search-icon', 'notes-view',
+        'notes-sync-status', 'notes-sync-now',
         'notes-new-text', 'notes-new-list', 'notes-new-markdown',
         'note-dialog', 'note-form', 'note-title', 'note-text', 'note-code', 'note-preview',
         'note-body', 'note-items', 'note-calendar-links', 'note-chips', 'note-panel-colors', 'note-panel-priority',
         'note-panel-labels', 'note-labels', 'note-label-menu', 'note-pin', 'note-color-button',
         'note-priority-button', 'note-label-button', 'note-calendar-button', 'note-archive-button', 'note-settings',
         'note-menu', 'note-to-plain', 'note-to-list', 'note-to-markdown', 'note-toggle-calendar',
-        'note-delete', 'note-edited', 'note-sync-status', 'note-format', 'note-format-tools', 'note-preview-toggle',
-        'note-split-toggle', 'note-switcher-dialog', 'note-switcher-input', 'note-switcher-list',
+        'note-delete', 'note-edited', 'note-sync-status', 'note-sync-now', 'note-vim-mode',
+        'note-format', 'note-format-tools', 'note-preview-toggle', 'note-split-toggle', 'note-split-stack-toggle', 'note-split-swap',
+        'note-switcher-dialog', 'note-switcher-input', 'note-switcher-list',
     ];
     const docListeners = {};
     const windowListeners = {};
@@ -142,8 +174,11 @@ function setupNotebookEnv({ initialNotes, signedIn = true, serverVersion = 1, on
     let isOnline = online;
     let currentHash = '#/notes';
     let uuid = 0;
+    let getRequests = 0;
+    let shortcutModeOn = vimActive;
     const toasts = [];
     const formats = [];
+    const vimIndicators = [];
 
     const doc = {
         hidden: false,
@@ -154,9 +189,6 @@ function setupNotebookEnv({ initialNotes, signedIn = true, serverVersion = 1, on
             if (sel === '.note-composer') return composer;
             if (sel === 'dialog[open]') {
                 return ['note-dialog', 'note-switcher-dialog'].map(id => elements[id]).find(d => d.open) || null;
-            }
-            if (sel === 'dialog[open]:not(#note-dialog)') {
-                return elements['note-switcher-dialog'].open ? elements['note-switcher-dialog'] : null;
             }
             return null;
         },
@@ -194,6 +226,8 @@ function setupNotebookEnv({ initialNotes, signedIn = true, serverVersion = 1, on
         docs: [],
         sessionExpired() { auth.user = null; },
     };
+
+    const desktopAllowed = () => !/Android/i.test(userAgent || '') && !touchOnly;
 
     const sandbox = {
         console, JSON, Date, Math, Number, String, Array, Map, Set, Object, Promise, structuredClone, Response,
@@ -241,11 +275,17 @@ function setupNotebookEnv({ initialNotes, signedIn = true, serverVersion = 1, on
         window: {
             APP_CONFIG: { BACKEND_API_URL: '' },
             minuetAuth: auth,
+            isDesktopShortcutsEnabled: desktopAllowed,
+            isShortcutModeActive: () => desktopAllowed() && shortcutModeOn,
+            setVimIndicator: (mode, chord) => vimIndicators.push({ mode, chord }),
             addEventListener(type, fn) { (windowListeners[type] ||= []).push(fn); },
         },
         fetch: async (url, options = {}) => {
             if (!isOnline) throw new TypeError('Failed to fetch');
-            if (options.method !== 'POST') return new Response(JSON.stringify(server));
+            if (options.method !== 'POST') {
+                getRequests++;
+                return new Response(JSON.stringify(server));
+            }
             const body = JSON.parse(options.body);
             if (body.version !== server.version) return new Response(JSON.stringify(server), { status: 409 });
             server.notes = structuredClone(body.notes);
@@ -296,7 +336,13 @@ function setupNotebookEnv({ initialNotes, signedIn = true, serverVersion = 1, on
         storage,
         toasts,
         formats,
+        vimIndicators,
         sandbox,
+        getRequests: () => getRequests,
+        setVimActive(v) {
+            shortcutModeOn = v;
+            doc.dispatchEvent(new sandbox.CustomEvent('minuet:shortcut-mode', { detail: { active: v } }));
+        },
         setOnline(v) { isOnline = v; },
         getHash: () => currentHash,
         setHash: h => { currentHash = h; },
@@ -305,7 +351,7 @@ function setupNotebookEnv({ initialNotes, signedIn = true, serverVersion = 1, on
     };
 }
 
-test('SyncedDoc tracks lastSyncedAt across load, save, refresh, offline reload, and signOut cleanup', async () => {
+test('SyncedDoc tracks lastSyncedAt, shows per-note status, and manual Sync buttons trigger cloud sync', async () => {
     const notes = [{ id: 'n1', title: 'Alpha', text: 'Cloud note', labels: [], updatedAt: 100 }];
     const env = setupNotebookEnv({ initialNotes: notes, signedIn: true, online: true });
     await env.auth.ready;
@@ -315,21 +361,31 @@ test('SyncedDoc tracks lastSyncedAt across load, save, refresh, offline reload, 
     assert.ok(typeof firstSync === 'number' && firstSync > 0, 'load() should record lastSyncedAt');
     assert.strictEqual(Number(env.storage.get('notebook:synced:user-1')), firstSync);
 
-    // Toolbar indicator reflects cloud sync time.
-    const toolbarText = collectText(env.elements['notes-sync-status']);
-    assert.match(toolbarText, /Cloud synced /);
+    // Toolbar indicator & manual Sync button reflect cloud sync state.
+    assert.match(collectText(env.elements['notes-sync-status']), /Cloud synced /);
     assert.strictEqual(env.elements['notes-sync-status'].dataset.sync, 'synced');
+    assert.strictEqual(env.elements['notes-sync-now'].hidden, false);
+    assert.match(collectText(env.elements['notes-sync-now']), /Sync/);
 
-    // Refresh with unchanged server version still confirms cloud state and refreshes lastSyncedAt.
-    await new Promise(resolve => setTimeout(resolve, 10));
-    await env.notebook.store.doc.refresh();
+    // Clicking the subtle manual Sync button in Notes toolbar refreshes from the server.
+    const getsBefore = env.getRequests();
+    env.elements['notes-sync-now'].click();
+    await new Promise(resolve => setTimeout(resolve, 15));
+    assert.strictEqual(env.getRequests(), getsBefore + 1);
     assert.ok(env.notebook.store.doc.lastSyncedAt >= firstSync);
 
-    // Opening Note n1 shows per-note cloud synced status and timestamp.
+    // Opening Note n1 shows both the cloud synced pill and the manual Sync button in the editor footer.
     env.notebook.open('n1');
     assert.strictEqual(env.elements['note-sync-status'].dataset.sync, 'synced');
     assert.match(collectText(env.elements['note-sync-status']), /Cloud synced /);
-    assert.match(env.elements['note-sync-status'].title, /Confirmed in the cloud at/);
+    assert.strictEqual(env.elements['note-sync-now'].hidden, false);
+
+    // Editing and clicking the editor's manual Sync button flushes edits to server immediately.
+    env.notebook.draft.title = 'Alpha Manual Sync';
+    env.elements['note-sync-now'].click();
+    await env.notebook.store.doc.saving;
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.strictEqual(env.server.notes.find(n => n.id === 'n1').title, 'Alpha Manual Sync');
 
     // Going offline and editing Note n1 marks Note n1 as saved locally / not synced,
     // while Note n2 (untouched) still shows Offline · Cloud synced <time>.
@@ -352,7 +408,7 @@ test('SyncedDoc tracks lastSyncedAt across load, save, refresh, offline reload, 
     env.elements['note-dialog'].close();
 });
 
-test('Signed-out notes clearly show Local storage only in both toolbar and note editor', () => {
+test('Signed-out notes show Local storage only and hide the manual Sync buttons', () => {
     const notes = [{ id: 'n1', title: 'Local Note', text: 'Only here', labels: [], updatedAt: 100 }];
     const env = setupNotebookEnv({ initialNotes: notes, signedIn: false });
     env.notebook.store._set(notes);
@@ -360,10 +416,11 @@ test('Signed-out notes clearly show Local storage only in both toolbar and note 
 
     assert.strictEqual(env.elements['notes-sync-status'].dataset.sync, 'local');
     assert.match(collectText(env.elements['notes-sync-status']), /Local storage only/);
+    assert.strictEqual(env.elements['notes-sync-now'].hidden, true);
 
     env.notebook.open('n1');
     assert.strictEqual(env.elements['note-sync-status'].dataset.sync, 'local');
-    assert.match(collectText(env.elements['note-sync-status']), /Local storage only/);
+    assert.strictEqual(env.elements['note-sync-now'].hidden, true);
 });
 
 test('signin.js displays last cloud sync time in account status and cleans up synced keys on signOut', async () => {
@@ -408,8 +465,7 @@ test('signin.js displays last cloud sync time in account status and cleans up sy
     vm.createContext(sandbox);
     vm.runInContext(source('sync.js') + source('signin.js'), sandbox);
     await sandbox.window.minuetAuth.ready;
-    const syncedAt = Date.now();
-    sandbox.window.minuetAuth.docs.push({ status: 'synced', lastSyncedAt: syncedAt, settle: () => Promise.resolve() });
+    sandbox.window.minuetAuth.docs.push({ status: 'synced', lastSyncedAt: Date.now(), settle: () => Promise.resolve() });
     sandbox.document.dispatchEvent(new CustomEvent('minuet:sync'));
 
     assert.match(els['account-sync-status'].textContent, /^Synced to cloud · /);
@@ -421,324 +477,387 @@ test('signin.js displays last cloud sync time in account status and cleans up sy
     assert.strictEqual(storage.has('notebook:cache:user-1'), false);
 });
 
-test('Notes page shortcuts create notes, search, filter labels, toggle archive, and navigate/act on cards', async () => {
+test('Shortcuts stay inactive until Vim shortcut mode is activated', async () => {
+    const notes = [{ id: 'n1', type: 'plain', title: 'Alpha', text: 'Hi', labels: [], updatedAt: 10 }];
+    const env = setupNotebookEnv({ initialNotes: notes, vimActive: false });
+    await env.notebook.store.doc.load();
+
+    // With Vim mode OFF, single-key commands do nothing.
+    assert.strictEqual(env.fireDocKey('n').prevented, false);
+    assert.strictEqual(env.notebook.draft, null);
+    assert.strictEqual(env.fireDocKey('/').prevented, false);
+    assert.strictEqual(env.fireDocKey('o').prevented, false);
+    assert.strictEqual(env.elements['note-switcher-dialog'].open, false);
+
+    // Opening a note with Vim mode OFF hides the Vim badge and does not intercept typing keys.
+    env.notebook.open('n1');
+    assert.strictEqual(env.elements['note-vim-mode'].hidden, true);
+    assert.strictEqual(env.fireDialogKey('l').prevented, false);
+    assert.strictEqual(env.elements['note-panel-labels'].hidden, true);
+    env.elements['note-dialog'].close();
+});
+
+test('Notes page Vim controls navigate cards, create notes, filter labels, toggle archive, and sync', async () => {
     const notes = [
+        { id: 'pomodoro-todo', type: 'list', title: 'To-do list', labels: ['pomodoro'], items: [], pinned: false, updatedAt: 1 },
+        { id: 'pomodoro-diary', type: 'text', title: 'Distraction diary', labels: ['pomodoro'], text: '', pinned: false, updatedAt: 1 },
         { id: 'n1', type: 'plain', title: 'Pinned Alpha', text: 'First', labels: ['work'], pinned: true, updatedAt: 10 },
         { id: 'n2', type: 'plain', title: 'Beta Note', text: 'Second', labels: ['ideas'], pinned: false, updatedAt: 30 },
         { id: 'n3', type: 'plain', title: 'Gamma Note', text: 'Third', labels: ['work'], pinned: false, updatedAt: 20 },
     ];
-    const env = setupNotebookEnv({ initialNotes: notes });
+    const env = setupNotebookEnv({ initialNotes: notes, vimActive: true });
     await env.notebook.store.doc.load();
 
-    // Create plain (c), checklist (l), markdown (m).
-    env.fireDocKey('c');
+    // Create plain (n), markdown (N), checklist (t) — all open in INSERT mode.
+    env.fireDocKey('n');
     assert.strictEqual(env.notebook.draft.type, 'plain');
+    assert.strictEqual(env.notebook.vimMode, 'insert');
     env.elements['note-dialog'].close();
 
-    env.fireDocKey('l');
-    assert.strictEqual(env.notebook.draft.type, 'list');
-    env.elements['note-dialog'].close();
-
-    env.fireDocKey('m');
+    env.fireDocKey('N', { shiftKey: true });
     assert.strictEqual(env.notebook.draft.type, 'markdown');
+    assert.strictEqual(env.notebook.vimMode, 'insert');
     env.elements['note-dialog'].close();
 
-    // "/" focuses search; Enter opens first match; Escape clears search.
+    env.fireDocKey('t');
+    assert.strictEqual(env.notebook.draft.type, 'list');
+    assert.strictEqual(env.notebook.vimMode, 'insert');
+    env.elements['note-dialog'].close();
+
+    // "/" focuses search; Enter opens first match in NORMAL mode; Escape clears search.
     env.fireDocKey('/');
     assert.strictEqual(env.doc.activeElement, env.elements['notes-search']);
     env.elements['notes-search'].value = 'Beta';
     env.notebook.render();
     env.elements['notes-search'].dispatch('keydown', { key: 'Enter', preventDefault() {} });
     assert.strictEqual(env.notebook.draft.id, 'n2');
+    assert.strictEqual(env.notebook.vimMode, 'normal');
     env.elements['note-dialog'].close();
     env.elements['notes-search'].dispatch('keydown', { key: 'Escape', preventDefault() {} });
     assert.strictEqual(env.elements['notes-search'].value, '');
     env.elements['notes-search'].blur();
 
-    // Cycle label filters with ] / [ and clear with 0.
+    // Label cycling with ] / [ and clearing with 0.
     assert.strictEqual(env.notebook.label, null);
     env.fireDocKey(']');
     assert.strictEqual(env.notebook.label, 'ideas');
-    env.fireDocKey(']');
-    assert.strictEqual(env.notebook.label, 'work');
     env.fireDocKey('[');
-    assert.strictEqual(env.notebook.label, 'ideas');
+    assert.strictEqual(env.notebook.label, null);
+    env.fireDocKey(']');
     env.fireDocKey('0');
     assert.strictEqual(env.notebook.label, null);
 
-    // Toggle Notes/Archive with "a".
+    // "g a" toggles Notes / Archive view.
+    env.fireDocKey('g');
     env.fireDocKey('a');
     assert.strictEqual(env.notebook.archived, true);
+    env.fireDocKey('g');
     env.fireDocKey('a');
     assert.strictEqual(env.notebook.archived, false);
 
-    // Navigate cards with j / k in visual order (Pinned Alpha -> Beta Note -> Gamma Note).
+    // "j" / "k" / "gg" / "G" navigate cards in visual order.
     env.fireDocKey('j');
     assert.strictEqual(env.doc.activeElement.dataset.noteId, 'n1');
     env.fireDocKey('j');
     assert.strictEqual(env.doc.activeElement.dataset.noteId, 'n2');
-    env.fireDocKey('k');
+    env.fireDocKey('G', { shiftKey: true });
+    assert.strictEqual(env.doc.activeElement.dataset.noteId, 'pomodoro-diary');
+    env.fireDocKey('g');
+    env.fireDocKey('g');
     assert.strictEqual(env.doc.activeElement.dataset.noteId, 'n1');
 
-    // Pin toggle (p) on focused card.
+    // "i" on focused card opens it directly in INSERT mode.
+    env.fireDocKey('i');
+    assert.strictEqual(env.notebook.draft.id, 'n1');
+    assert.strictEqual(env.notebook.vimMode, 'insert');
+    env.elements['note-dialog'].close();
+
+    // "p" pins/unpins, "L" opens directly to Labels panel, "a" archives, "w" triggers manual sync.
+    env.fireDocKey('j'); // n1
     env.fireDocKey('p');
     assert.strictEqual(env.notebook.store.get('n1').pinned, false);
-    assert.strictEqual(env.doc.activeElement.dataset.noteId, 'n1');
-
-    // Shift+L opens focused card straight to Labels panel and focuses #note-labels.
     env.fireDocKey('L', { shiftKey: true });
     assert.strictEqual(env.notebook.draft.id, 'n1');
     assert.strictEqual(env.elements['note-panel-labels'].hidden, false);
-    assert.strictEqual(env.doc.activeElement, env.elements['note-labels']);
+    assert.strictEqual(env.notebook.vimMode, 'insert');
     env.elements['note-dialog'].close();
 
-    // Shift+A archives focused card.
-    env.fireDocKey('j'); // focuses first card (n2, updatedAt 30)
-    const focused = env.doc.activeElement.dataset.noteId;
-    env.fireDocKey('A', { shiftKey: true });
-    assert.strictEqual(env.notebook.store.get(focused).archived, true);
+    env.fireDocKey('j');
+    const firstId = env.doc.activeElement.dataset.noteId;
+    env.fireDocKey('a');
+    assert.strictEqual(env.notebook.store.get(firstId).archived, true);
 
-    // Single-key shortcuts are ignored when typing inside an editable input.
-    const fakeInput = makeNode('input', { type: 'text' });
-    env.fireDocKey('c', { target: fakeInput });
-    assert.strictEqual(env.notebook.draft, null);
+    const getsBefore = env.getRequests();
+    env.fireDocKey('w');
+    await new Promise(resolve => setTimeout(resolve, 10));
+    assert.strictEqual(env.getRequests(), getsBefore + 1);
 });
 
-test('Note editor shortcuts support labels, colour, priority, pin, archive, sync, preview, switching, and macOS Alt codes', async () => {
+test('Note editor Vim NORMAL and INSERT modes edit, label, colour, scroll, switch, sync, and manage checklists', async () => {
     const notes = [
-        { id: 'pomodoro-todo', type: 'list', title: 'To-do list', labels: ['pomodoro'], items: [], pinned: false, updatedAt: 1 },
+        { id: 'pomodoro-todo', type: 'list', title: 'To-do list', labels: ['pomodoro'], items: [
+            { id: 'i1', text: 'Buy milk', done: false },
+            { id: 'i2', text: 'Call mom', done: false },
+            { id: 'i3', text: 'Walk dog', done: false },
+        ], pinned: false, updatedAt: 1 },
         { id: 'pomodoro-diary', type: 'text', title: 'Distraction diary', labels: ['pomodoro'], text: '', pinned: false, updatedAt: 1 },
         { id: 'n1', type: 'markdown', title: 'Doc One', text: '# Heading\nhello', labels: ['work'], pinned: true, updatedAt: 30 },
         { id: 'n2', type: 'plain', title: 'Doc Two', text: 'Second note', labels: ['ideas'], pinned: false, updatedAt: 20 },
-        { id: 'n3', type: 'plain', title: 'Doc Three', text: 'Third note', labels: [], pinned: false, updatedAt: 10 },
     ];
-    const env = setupNotebookEnv({ initialNotes: notes, wide: true });
+    const env = setupNotebookEnv({ initialNotes: notes, wide: true, vimActive: true });
     await env.notebook.store.doc.load();
 
+    // Opening existing note enters NORMAL mode.
     env.notebook.open('n1');
+    assert.strictEqual(env.notebook.vimMode, 'normal');
+    assert.strictEqual(env.elements['note-vim-mode'].hidden, false);
+    assert.strictEqual(env.elements['note-vim-mode'].textContent, 'NORMAL');
+
+    // "v" toggles preview; "s" cycles split modes (lr -> tb -> off -> lr); "S" swaps panes.
     assert.strictEqual(env.notebook.previewing, true);
-
-    // Alt+V toggles Markdown preview -> Edit; Alt+S toggles Side-by-side.
-    env.fireDialogKey('v', { altKey: true, code: 'KeyV' });
+    env.fireDialogKey('v');
     assert.strictEqual(env.notebook.previewing, false);
-    const splitBefore = env.notebook.split;
-    env.fireDialogKey('s', { altKey: true, code: 'KeyS' });
-    assert.strictEqual(env.notebook.split, !splitBefore);
+    assert.strictEqual(env.notebook.splitMode, 'lr');
+    env.fireDialogKey('s');
+    assert.strictEqual(env.notebook.splitMode, 'tb');
+    assert.strictEqual(env.elements['note-body'].dataset.split, 'tb');
+    env.fireDialogKey('S', { shiftKey: true });
+    assert.strictEqual(env.notebook.splitSwap, true);
+    assert.strictEqual(env.elements['note-body'].dataset.splitSwap, 'true');
+    env.fireDialogKey('s');
+    assert.strictEqual(env.notebook.splitMode, 'off');
+    assert.strictEqual(env.elements['note-body'].dataset.split, undefined);
+    assert.strictEqual(env.elements['note-split-swap'].hidden, true);
 
-    // Alt+L opens Labels panel even when macOS Option+L alters event.key to "¬".
-    env.fireDialogKey('¬', { altKey: true, code: 'KeyL' });
-    assert.strictEqual(env.elements['note-panel-labels'].hidden, false);
-    assert.strictEqual(env.doc.activeElement, env.elements['note-labels']);
-
-    // Escape closes the open Labels panel first without closing the note dialog!
-    const escPanel = env.fireDialogKey('Escape');
-    assert.strictEqual(escPanel.prevented, true);
-    assert.strictEqual(env.elements['note-panel-labels'].hidden, true);
-    assert.strictEqual(env.elements['note-dialog'].open, true);
-
-    // Alt+C opens Colour panel; Alt+Shift+P opens Priority panel.
-    env.fireDialogKey('c', { altKey: true, code: 'KeyC' });
-    assert.strictEqual(env.elements['note-panel-colors'].hidden, false);
-    env.fireDialogKey('P', { altKey: true, shiftKey: true, code: 'KeyP' });
-    assert.strictEqual(env.elements['note-panel-priority'].hidden, false);
-    assert.strictEqual(env.elements['note-panel-colors'].hidden, true);
-
-    // Alt+P toggles pin.
-    env.fireDialogKey('p', { altKey: true, code: 'KeyP' });
-    assert.strictEqual(env.notebook.draft.pinned, false);
-    env.fireDialogKey('p', { altKey: true, code: 'KeyP' });
-    assert.strictEqual(env.notebook.draft.pinned, true);
-
-    // Alt+T focuses title; Alt+B focuses body.
-    env.fireDialogKey('t', { altKey: true, code: 'KeyT' });
-    assert.strictEqual(env.doc.activeElement, env.elements['note-title']);
-    env.fireDialogKey('b', { altKey: true, code: 'KeyB' });
+    // "i" enters INSERT mode and focuses body; Escape returns to NORMAL without closing dialog!
+    env.fireDialogKey('i');
+    assert.strictEqual(env.notebook.vimMode, 'insert');
     assert.strictEqual(env.doc.activeElement, env.elements['note-text']);
-
-    // Ctrl+Shift+X triggers strikethrough formatting in Markdown textarea.
-    env.elements['note-text'].setSelectionRange(0, 5);
-    env.elements['note-text'].dispatch('keydown', { key: 'X', ctrlKey: true, shiftKey: true, preventDefault() {} });
-    assert.deepStrictEqual(env.formats, ['strike']);
-
-    // Ctrl+S immediately saves and syncs edits to cloud.
-    env.notebook.draft.title = 'Doc One Edited';
-    env.fireDialogKey('s', { ctrlKey: true, code: 'KeyS' });
-    await env.notebook.store.doc.saving;
-    assert.strictEqual(env.server.notes.find(n => n.id === 'n1').title, 'Doc One Edited');
-
-    // Alt+] switches to next note in-place, saving any edits; Alt+[ goes back.
-    env.fireDialogKey(']', { altKey: true, code: 'BracketRight' });
-    assert.strictEqual(env.notebook.draft.id, 'n2');
+    env.fireDialogKey('Escape');
+    assert.strictEqual(env.notebook.vimMode, 'normal');
     assert.strictEqual(env.elements['note-dialog'].open, true);
-    env.fireDialogKey('[', { altKey: true, code: 'BracketLeft' });
+
+    // "t" focuses title in INSERT mode; Escape returns to NORMAL.
+    env.fireDialogKey('t');
+    assert.strictEqual(env.notebook.vimMode, 'insert');
+    assert.strictEqual(env.doc.activeElement, env.elements['note-title']);
+    env.fireDialogKey('Escape');
+    assert.strictEqual(env.notebook.vimMode, 'normal');
+
+    // "l" opens Labels panel in INSERT mode; Escape closes panel & returns to NORMAL.
+    env.fireDialogKey('l');
+    assert.strictEqual(env.elements['note-panel-labels'].hidden, false);
+    assert.strictEqual(env.notebook.vimMode, 'insert');
+    env.fireDialogKey('Escape');
+    assert.strictEqual(env.elements['note-panel-labels'].hidden, true);
+    assert.strictEqual(env.notebook.vimMode, 'normal');
+
+    // "c" opens Colour panel; "l" moves swatch focus; Enter selects and closes panel back to NORMAL.
+    env.fireDialogKey('c');
+    assert.strictEqual(env.elements['note-panel-colors'].hidden, false);
+    env.fireDialogKey('l');
+    env.fireDialogKey('Enter');
+    assert.strictEqual(env.elements['note-panel-colors'].hidden, true);
+    assert.strictEqual(env.notebook.draft.color, 'red');
+    assert.strictEqual(env.notebook.vimMode, 'normal');
+
+    // "p" toggles pin; "j" / "k" / "G" / "gg" scroll form.
+    env.fireDialogKey('p');
+    assert.strictEqual(env.notebook.draft.pinned, false);
+    env.fireDialogKey('p');
+    assert.strictEqual(env.notebook.draft.pinned, true);
+    env.fireDialogKey('j');
+    assert.strictEqual(env.elements['note-form'].scrollTop, 64);
+    env.fireDialogKey('g');
+    env.fireDialogKey('g');
+    assert.strictEqual(env.elements['note-form'].scrollTop, 0);
+
+    // "w" syncs immediately to server.
+    env.notebook.draft.title = 'Doc One Vim';
+    env.fireDialogKey('w');
+    await env.notebook.store.doc.saving;
+    assert.strictEqual(env.server.notes.find(n => n.id === 'n1').title, 'Doc One Vim');
+
+    // "]" and "g T" switch between notes in-place in NORMAL mode.
+    env.fireDialogKey(']');
+    assert.strictEqual(env.notebook.draft.id, 'n2');
+    assert.strictEqual(env.notebook.vimMode, 'normal');
+    env.fireDialogKey('g');
+    env.fireDialogKey('T', { shiftKey: true });
     assert.strictEqual(env.notebook.draft.id, 'n1');
 
-    // Alt+N saves current note and creates a new note of the same kind.
-    env.fireDialogKey('n', { altKey: true, code: 'KeyN' });
-    assert.strictEqual(env.notebook.draftIsNew, true);
-    assert.strictEqual(env.notebook.draft.type, 'markdown');
+    // "O" opens Quick Note Switcher on top of the editor; switch to checklist note.
+    env.fireDialogKey('O', { shiftKey: true });
+    assert.strictEqual(env.elements['note-switcher-dialog'].open, true);
+    env.elements['note-switcher-input'].value = 'To-do';
+    env.elements['note-switcher-input'].dispatch('input');
+    env.elements['note-switcher-input'].dispatch('keydown', { key: 'Enter', preventDefault() {} });
+    assert.strictEqual(env.notebook.draft.id, 'pomodoro-todo');
+    assert.strictEqual(env.notebook.vimMode, 'normal');
+    assert.strictEqual(env.notebook._vimItemId, 'i1');
 
-    // Ctrl+Enter saves & closes the editor dialog.
-    env.fireDialogKey('Enter', { ctrlKey: true });
+    // Checklist Vim NORMAL controls: j moves selection, x toggles done, K moves item up, dd deletes item.
+    env.fireDialogKey('j');
+    assert.strictEqual(env.notebook._vimItemId, 'i2');
+    env.fireDialogKey('K', { shiftKey: true });
+    assert.deepStrictEqual(plain(env.notebook.draft.items.map(i => i.id)), ['i2', 'i1', 'i3']);
+    env.fireDialogKey('x');
+    assert.strictEqual(env.notebook.draft.items.find(i => i.id === 'i2').done, true);
+    env.fireDialogKey('g');
+    env.fireDialogKey('g');
+    assert.strictEqual(env.notebook._vimItemId, 'i1');
+    env.fireDialogKey('d');
+    env.fireDialogKey('d');
+    assert.deepStrictEqual(plain(env.notebook.draft.items.map(i => i.id)), ['i2', 'i3']);
+
+    // "Z Z" saves & closes the editor.
+    env.fireDialogKey('Z', { shiftKey: true });
+    env.fireDialogKey('Z', { shiftKey: true });
     assert.strictEqual(env.elements['note-dialog'].open, false);
     assert.strictEqual(env.notebook.draft, null);
 });
 
-test('Quick Note Switcher (Alt+O) filters and switches notes even while editing another note', async () => {
+test('app.js toggles Vim shortcut mode via button/Alt+Shift+V, supports view switching, and stays off on Android', () => {
+    const setupApp = ({ userAgent = '', touchOnly = false } = {}) => {
+        let hash = '#/pomodoro';
+        const docListeners = {};
+        const storage = new Map();
+        const shortcutsDialog = makeNode('dialog');
+        const modeBtn = makeNode('button');
+        const modeLabel = makeNode('span');
+        const docEl = { dataset: {} };
+        const sandbox = {
+            console, setTimeout, clearTimeout,
+            CustomEvent: class CustomEvent { constructor(type, init) { this.type = type; this.detail = init?.detail; } },
+            navigator: { userAgent },
+            matchMedia: q => ({ matches: q.includes('pointer: coarse') ? touchOnly : false }),
+            localStorage: {
+                getItem: k => storage.has(k) ? storage.get(k) : null,
+                setItem: (k, v) => storage.set(k, String(v)),
+            },
+            location: { get hash() { return hash; }, set hash(v) { hash = v; } },
+            document: {
+                documentElement: docEl,
+                getElementById: id => ({
+                    app: makeNode('div'),
+                    'main-page-template': { content: { cloneNode: () => makeNode('div') } },
+                    'shortcuts-dialog': shortcutsDialog,
+                    'shortcut-mode-toggle': modeBtn,
+                    'shortcut-mode-label': modeLabel,
+                }[id] || null),
+                querySelector: sel => sel === 'dialog[open]' ? (shortcutsDialog.open ? shortcutsDialog : null) : null,
+                querySelectorAll: () => [],
+                addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
+                dispatchEvent(ev) { for (const fn of docListeners[ev.type] || []) fn(ev); },
+            },
+            window: { addEventListener() {} },
+        };
+        vm.createContext(sandbox);
+        vm.runInContext(source('app.js'), sandbox);
+        const press = (key, extra = {}) => {
+            let prevented = false;
+            sandbox.document.dispatchEvent({
+                type: 'keydown',
+                key,
+                preventDefault() { prevented = true; this.defaultPrevented = true; },
+                ...extra,
+            });
+            return prevented;
+        };
+        return { sandbox, docEl, modeBtn, modeLabel, shortcutsDialog, storage, press, getHash: () => hash };
+    };
+
+    // Desktop: defaults OFF; view keys do nothing until activated.
+    const desktop = setupApp();
+    assert.strictEqual(desktop.docEl.dataset.shortcuts, 'desktop');
+    assert.strictEqual(desktop.docEl.dataset.vim, 'off');
+    assert.strictEqual(desktop.press('2'), false);
+    assert.strictEqual(desktop.getHash(), '#/pomodoro');
+
+    // Activate via Alt+Shift+V -> persists to localStorage and enables Vim view switching & ?.
+    assert.strictEqual(desktop.press('V', { altKey: true, shiftKey: true, code: 'KeyV' }), true);
+    assert.strictEqual(desktop.docEl.dataset.vim, 'on');
+    assert.strictEqual(desktop.storage.get('minuet_shortcut_mode'), 'on');
+    assert.strictEqual(desktop.modeBtn.getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(desktop.modeLabel.textContent, 'Vim · NORMAL');
+
+    // 1-5 and g+view chords work.
+    assert.strictEqual(desktop.press('2'), true);
+    assert.strictEqual(desktop.getHash(), '#/notes');
+    desktop.press('g');
+    assert.strictEqual(desktop.press('c'), true);
+    assert.strictEqual(desktop.getHash(), '#/calendar');
+
+    // "?" toggles reference dialog.
+    assert.strictEqual(desktop.press('?'), true);
+    assert.strictEqual(desktop.shortcutsDialog.open, true);
+    assert.strictEqual(desktop.press('?'), true);
+    assert.strictEqual(desktop.shortcutsDialog.open, false);
+
+    // Click toggle turns Vim mode back off.
+    desktop.modeBtn.click();
+    assert.strictEqual(desktop.docEl.dataset.vim, 'off');
+    assert.strictEqual(desktop.press('1'), false);
+
+    // Android: shortcuts stay off even if Alt+Shift+V is sent or button clicked.
+    const android = setupApp({ userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8)' });
+    assert.strictEqual(android.docEl.dataset.shortcuts, 'off');
+    assert.strictEqual(android.press('V', { altKey: true, shiftKey: true, code: 'KeyV' }), false);
+    android.modeBtn.click();
+    assert.strictEqual(android.docEl.dataset.vim, 'off');
+    assert.strictEqual(android.press('2'), false);
+    assert.strictEqual(android.getHash(), '#/pomodoro');
+});
+
+test('Markdown editor supports Left/Right, Top/Bottom, and Swap split layouts across wide and narrow screens', async () => {
     const notes = [
-        { id: 'n1', type: 'plain', title: 'Alpha Plan', text: 'Roadmap', labels: ['work'], pinned: true, updatedAt: 30 },
-        { id: 'n2', type: 'plain', title: 'Grocery List', text: 'Milk', labels: ['home'], pinned: false, updatedAt: 20 },
-        { id: 'n3', type: 'plain', title: 'Old Archive', text: 'Past notes', labels: ['history'], archived: true, updatedAt: 10 },
+        { id: 'md1', type: 'markdown', title: 'Spec', text: '# Title\n- item', labels: [], updatedAt: 10 },
     ];
-    const env = setupNotebookEnv({ initialNotes: notes });
-    await env.notebook.store.doc.load();
+    // Wide screen: Left/Right active by default when editing; can switch to Top/Bottom, Swap, or Off.
+    const wideEnv = setupNotebookEnv({ initialNotes: notes, wide: true });
+    await wideEnv.notebook.store.doc.load();
+    wideEnv.notebook.open('md1');
+    wideEnv.elements['note-preview-toggle'].click(); // exit preview -> editing
+    assert.strictEqual(wideEnv.notebook.previewing, false);
+    assert.strictEqual(wideEnv.elements['note-body'].dataset.split, 'lr');
+    assert.strictEqual(wideEnv.elements['note-split-toggle'].getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(wideEnv.elements['note-split-stack-toggle'].getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(wideEnv.elements['note-split-swap'].hidden, false);
+    assert.strictEqual(wideEnv.elements['note-preview'].hidden, false);
 
-    // Open n1, edit it, then press Alt+O to open the switcher on top of the editor.
-    env.notebook.open('n1');
-    env.notebook.draft.text = 'Roadmap updated';
-    env.fireDialogKey('o', { altKey: true, code: 'KeyO' });
-    assert.strictEqual(env.elements['note-switcher-dialog'].open, true);
-    assert.strictEqual(env.doc.activeElement, env.elements['note-switcher-input']);
-    assert.strictEqual(env.notebook._switcherItems.length, 3);
+    // Switch to Top / Bottom split.
+    wideEnv.elements['note-split-stack-toggle'].click();
+    assert.strictEqual(wideEnv.notebook.splitMode, 'tb');
+    assert.strictEqual(wideEnv.elements['note-body'].dataset.split, 'tb');
+    assert.strictEqual(wideEnv.elements['note-split-toggle'].getAttribute('aria-pressed'), 'false');
+    assert.strictEqual(wideEnv.elements['note-split-stack-toggle'].getAttribute('aria-pressed'), 'true');
+    assert.strictEqual(wideEnv.storage.get('note_split'), 'tb');
 
-    // Filter by label "home" and press Enter -> saves n1 and switches to n2.
-    env.elements['note-switcher-input'].value = 'home';
-    env.elements['note-switcher-input'].dispatch('input');
-    assert.deepStrictEqual(plain(env.notebook._switcherItems.map(n => n.id)), ['n2']);
-    env.elements['note-switcher-input'].dispatch('keydown', { key: 'Enter', preventDefault() {} });
+    // Swap panes (Preview on top, Editor on bottom).
+    wideEnv.elements['note-split-swap'].click();
+    assert.strictEqual(wideEnv.notebook.splitSwap, true);
+    assert.strictEqual(wideEnv.elements['note-body'].dataset.splitSwap, 'true');
+    assert.strictEqual(wideEnv.storage.get('note_split_swap'), 'on');
 
-    assert.strictEqual(env.elements['note-switcher-dialog'].open, false);
-    assert.strictEqual(env.notebook.draft.id, 'n2');
-    assert.strictEqual(env.notebook.store.get('n1').text, 'Roadmap updated');
+    // Clicking Top / Bottom again turns split OFF (editor only).
+    wideEnv.elements['note-split-stack-toggle'].click();
+    assert.strictEqual(wideEnv.notebook.splitMode, 'off');
+    assert.strictEqual(wideEnv.elements['note-body'].dataset.split, undefined);
+    assert.strictEqual(wideEnv.elements['note-preview'].hidden, true);
+    assert.strictEqual(wideEnv.elements['note-split-swap'].hidden, true);
+    assert.strictEqual(wideEnv.storage.get('note_split'), 'off');
 
-    // Switch to an archived note via Alt+O -> switches view to Archive and opens it.
-    env.fireDialogKey('o', { altKey: true, code: 'KeyO' });
-    env.elements['note-switcher-input'].value = 'history';
-    env.elements['note-switcher-input'].dispatch('input');
-    env.elements['note-switcher-input'].dispatch('keydown', { key: 'Enter', preventDefault() {} });
-    assert.strictEqual(env.notebook.archived, true);
-    assert.strictEqual(env.notebook.draft.id, 'n3');
-});
+    // Narrow screen: Left/Right hides, while Top/Bottom remains available and works!
+    const narrowEnv = setupNotebookEnv({ initialNotes: notes, wide: false });
+    await narrowEnv.notebook.store.doc.load();
+    narrowEnv.notebook.open('md1');
+    narrowEnv.elements['note-preview-toggle'].click();
+    assert.strictEqual(narrowEnv.elements['note-split-toggle'].hidden, true);
+    assert.strictEqual(narrowEnv.elements['note-split-stack-toggle'].hidden, false);
+    assert.strictEqual(narrowEnv.elements['note-body'].dataset.split, undefined);
 
-test('app.js switches views on 1-5 and toggles keyboard shortcuts modal on ?', () => {
-    let hash = '#/pomodoro';
-    const docListeners = {};
-    const shortcutsDialog = makeNode('dialog');
-    const closeBtn = makeNode('button');
-    const triggerBtn = makeNode('button');
-    const appContainer = makeNode('div');
-    const template = { content: { cloneNode: () => makeNode('div') } };
-    const sandbox = {
-        console, CustomEvent,
-        location: {
-            get hash() { return hash; },
-            set hash(v) { hash = v; },
-        },
-        document: {
-            documentElement: { dataset: {} },
-            getElementById: id => ({
-                app: appContainer,
-                'main-page-template': template,
-                'shortcuts-dialog': shortcutsDialog,
-                'shortcuts-dialog-close': closeBtn,
-                'shortcuts-help-trigger': triggerBtn,
-            }[id] || null),
-            querySelector: sel => sel === 'dialog[open]' ? (shortcutsDialog.open ? shortcutsDialog : null) : null,
-            querySelectorAll: () => [],
-            addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
-            dispatchEvent(ev) { for (const fn of docListeners[ev.type] || []) fn(ev); },
-        },
-        window: { addEventListener() {} },
-    };
-    vm.createContext(sandbox);
-    vm.runInContext(source('app.js'), sandbox);
-
-    const press = (key, extra = {}) => {
-        let prevented = false;
-        sandbox.document.dispatchEvent({
-            type: 'keydown',
-            key,
-            preventDefault() { prevented = true; this.defaultPrevented = true; },
-            ...extra,
-        });
-        return prevented;
-    };
-
-    assert.strictEqual(press('2'), true);
-    assert.strictEqual(hash, '#/notes');
-    assert.strictEqual(press('3'), true);
-    assert.strictEqual(hash, '#/calendar');
-
-    // Ignored when typing inside a text input.
-    assert.strictEqual(press('1', { target: makeNode('input', { type: 'text' }) }), false);
-    assert.strictEqual(hash, '#/calendar');
-
-    // "?" toggles the shortcuts modal.
-    assert.strictEqual(press('?'), true);
-    assert.strictEqual(shortcutsDialog.open, true);
-    // While modal is open, number keys do not switch views.
-    assert.strictEqual(press('1'), false);
-    assert.strictEqual(hash, '#/calendar');
-    assert.strictEqual(press('?'), true);
-    assert.strictEqual(shortcutsDialog.open, false);
-});
-
-test('Keyboard shortcuts are disabled on Android and touch-only devices', async () => {
-    const notes = [{ id: 'n1', type: 'plain', title: 'Mobile Note', text: 'Hi', labels: [], updatedAt: 10 }];
-    const androidEnv = setupNotebookEnv({
-        initialNotes: notes,
-        userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36',
-    });
-    await androidEnv.notebook.store.doc.load();
-
-    // Notes page shortcuts do nothing on Android.
-    assert.strictEqual(androidEnv.fireDocKey('c').prevented, false);
-    assert.strictEqual(androidEnv.notebook.draft, null);
-    assert.strictEqual(androidEnv.fireDocKey('o', { altKey: true, code: 'KeyO' }).prevented, false);
-    assert.strictEqual(androidEnv.elements['note-switcher-dialog'].open, false);
-
-    // Editor shortcuts also stay off on Android.
-    androidEnv.notebook.open('n1');
-    assert.strictEqual(androidEnv.fireDialogKey('l', { altKey: true, code: 'KeyL' }).prevented, false);
-    assert.strictEqual(androidEnv.elements['note-panel-labels'].hidden, true);
-    androidEnv.elements['note-dialog'].close();
-
-    // Coarse/touch-only pointer devices also disable shortcuts.
-    const touchEnv = setupNotebookEnv({ initialNotes: notes, touchOnly: true });
-    await touchEnv.notebook.store.doc.load();
-    assert.strictEqual(touchEnv.fireDocKey('c').prevented, false);
-    assert.strictEqual(touchEnv.notebook.draft, null);
-
-    // app.js sets data-shortcuts="off" and ignores 1-5 and ? on Android.
-    let hash = '#/pomodoro';
-    const docListeners = {};
-    const shortcutsDialog = makeNode('dialog');
-    const docEl = { dataset: {} };
-    const sandbox = {
-        console, CustomEvent,
-        navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8)' },
-        location: { get hash() { return hash; }, set hash(v) { hash = v; } },
-        document: {
-            documentElement: docEl,
-            getElementById: id => ({
-                app: makeNode('div'),
-                'main-page-template': { content: { cloneNode: () => makeNode('div') } },
-                'shortcuts-dialog': shortcutsDialog,
-            }[id] || null),
-            querySelector: () => null,
-            querySelectorAll: () => [],
-            addEventListener(type, fn) { (docListeners[type] ||= []).push(fn); },
-            dispatchEvent(ev) { for (const fn of docListeners[ev.type] || []) fn(ev); },
-        },
-        window: { addEventListener() {} },
-    };
-    vm.createContext(sandbox);
-    vm.runInContext(source('app.js'), sandbox);
-    assert.strictEqual(docEl.dataset.shortcuts, 'off');
-    let prevented = false;
-    sandbox.document.dispatchEvent({ type: 'keydown', key: '2', preventDefault() { prevented = true; } });
-    sandbox.document.dispatchEvent({ type: 'keydown', key: '?', preventDefault() { prevented = true; } });
-    assert.strictEqual(prevented, false);
-    assert.strictEqual(hash, '#/pomodoro');
-    assert.strictEqual(shortcutsDialog.open, false);
+    narrowEnv.elements['note-split-stack-toggle'].click();
+    assert.strictEqual(narrowEnv.elements['note-body'].dataset.split, 'tb');
+    assert.strictEqual(narrowEnv.elements['note-preview'].hidden, false);
+    assert.strictEqual(narrowEnv.elements['note-split-swap'].hidden, false);
 });

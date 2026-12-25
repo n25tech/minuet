@@ -84,6 +84,72 @@ function isDesktopShortcutsEnabled() {
     return true;
 }
 
+const SHORTCUT_MODE_KEY = "minuet_shortcut_mode";
+let shortcutModeActive = false;
+let currentVimSubmode = "normal";
+let currentVimChord = "";
+
+try {
+    shortcutModeActive = isDesktopShortcutsEnabled() && localStorage.getItem(SHORTCUT_MODE_KEY) === "on";
+} catch {
+    shortcutModeActive = false;
+}
+
+function isShortcutModeActive() {
+    return isDesktopShortcutsEnabled() && shortcutModeActive;
+}
+
+function renderShortcutModeUI() {
+    const desktop = isDesktopShortcutsEnabled();
+    const active = desktop && shortcutModeActive;
+    if (document.documentElement && document.documentElement.dataset) {
+        document.documentElement.dataset.shortcuts = desktop ? "desktop" : "off";
+        document.documentElement.dataset.vim = active ? "on" : "off";
+    }
+    const btn = document.getElementById("shortcut-mode-toggle");
+    const label = document.getElementById("shortcut-mode-label");
+    if (btn) {
+        btn.setAttribute("aria-pressed", String(active));
+        btn.dataset.vimMode = active ? currentVimSubmode : "off";
+        btn.title = active
+            ? "Vim shortcut mode active — click or press Alt+Shift+V to turn off (? for help)"
+            : "Activate Vim shortcut mode (Alt+Shift+V)";
+    }
+    if (label) {
+        if (!active) label.textContent = "Vim";
+        else if (currentVimChord) label.textContent = `Vim · ${currentVimChord}`;
+        else label.textContent = currentVimSubmode === "insert" ? "Vim · INSERT" : "Vim · NORMAL";
+    }
+}
+
+function setShortcutMode(on) {
+    if (!isDesktopShortcutsEnabled()) return false;
+    const next = !!on;
+    if (shortcutModeActive === next) {
+        renderShortcutModeUI();
+        return next;
+    }
+    shortcutModeActive = next;
+    currentVimSubmode = "normal";
+    currentVimChord = "";
+    try {
+        localStorage.setItem(SHORTCUT_MODE_KEY, next ? "on" : "off");
+    } catch { /* storage blocked */ }
+    renderShortcutModeUI();
+    document.dispatchEvent(new CustomEvent("minuet:shortcut-mode", { detail: { active: next } }));
+    return next;
+}
+
+function toggleShortcutMode() {
+    return setShortcutMode(!shortcutModeActive);
+}
+
+function setVimIndicator(mode = "normal", chord = "") {
+    currentVimSubmode = mode === "insert" ? "insert" : "normal";
+    currentVimChord = chord || "";
+    renderShortcutModeUI();
+}
+
 /* True when a keyboard target is a text input, editor, or select where single-key shortcuts must not fire. */
 function isEditableElement(target) {
     if (!target || typeof target !== "object") return false;
@@ -110,16 +176,17 @@ function toggleShortcutsDialog() {
 }
 
 window.isDesktopShortcutsEnabled = isDesktopShortcutsEnabled;
+window.isShortcutModeActive = isShortcutModeActive;
+window.setShortcutMode = setShortcutMode;
+window.toggleShortcutMode = toggleShortcutMode;
+window.setVimIndicator = setVimIndicator;
 window.isEditableElement = isEditableElement;
 window.toggleShortcutsDialog = toggleShortcutsDialog;
 
 (() => {
-    const syncShortcutPlatformAttr = () => {
-        if (document.documentElement && document.documentElement.dataset) {
-            document.documentElement.dataset.shortcuts = isDesktopShortcutsEnabled() ? "desktop" : "off";
-        }
-    };
-    syncShortcutPlatformAttr();
+    renderShortcutModeUI();
+    const modeBtn = document.getElementById("shortcut-mode-toggle");
+    if (modeBtn) modeBtn.addEventListener("click", () => toggleShortcutMode());
     const trigger = document.getElementById("shortcuts-help-trigger");
     if (trigger) trigger.addEventListener("click", () => toggleShortcutsDialog());
     const dialog = document.getElementById("shortcuts-dialog");
@@ -130,11 +197,37 @@ window.toggleShortcutsDialog = toggleShortcutsDialog;
             if (event.target === dialog) dialog.close();
         });
     }
+    const VIEW_CHORDS = { p: "pomodoro", n: "notes", c: "calendar", s: "settings", h: "help" };
+    let pendingG = false;
+    let pendingGTimer = null;
+    const clearPendingG = () => {
+        pendingG = false;
+        clearTimeout(pendingGTimer);
+        pendingGTimer = null;
+        if (currentVimChord === "g") setVimIndicator(currentVimSubmode, "");
+    };
+
     document.addEventListener("keydown", event => {
         if (!isDesktopShortcutsEnabled()) return;
-        if (event.isComposing || event.defaultPrevented) return;
-        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.isComposing || event.defaultPrevented) {
+            if (pendingG) clearPendingG();
+            return;
+        }
+        // Alt+Shift+V toggles Vim shortcut mode on/off from anywhere on desktop.
+        if (event.altKey && event.shiftKey && !event.ctrlKey && !event.metaKey
+            && (event.code === "KeyV" || (event.key || "").toLowerCase() === "v")) {
+            event.preventDefault();
+            clearPendingG();
+            toggleShortcutMode();
+            return;
+        }
+        if (!isShortcutModeActive()) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+            if (pendingG) clearPendingG();
+            return;
+        }
         if (event.key === "?") {
+            clearPendingG();
             if (dialog && dialog.open) {
                 event.preventDefault();
                 dialog.close();
@@ -146,7 +239,26 @@ window.toggleShortcutsDialog = toggleShortcutsDialog;
             }
             return;
         }
-        if (event.shiftKey || isEditableElement(event.target) || hasOpenDialog()) return;
+        if (isEditableElement(event.target) || hasOpenDialog()) {
+            if (pendingG) clearPendingG();
+            return;
+        }
+        if (pendingG) {
+            const targetView = !event.shiftKey ? VIEW_CHORDS[(event.key || "").toLowerCase()] : null;
+            clearPendingG();
+            if (targetView) {
+                event.preventDefault();
+                location.hash = `#/${targetView}`;
+                return;
+            }
+        }
+        if (event.shiftKey) return;
+        if (event.key === "g") {
+            pendingG = true;
+            setVimIndicator("normal", "g");
+            pendingGTimer = setTimeout(clearPendingG, 900);
+            return;
+        }
         const index = Number(event.key) - 1;
         if (event.key >= "1" && event.key <= String(APP_VIEWS.length) && APP_VIEWS[index]) {
             event.preventDefault();

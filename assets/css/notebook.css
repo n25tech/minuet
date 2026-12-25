@@ -636,7 +636,7 @@ button.icon-button:has(.icon) {
   overflow: visible;
 }
 
-.note-dialog.split {
+.note-dialog.split-lr {
   --note-pad: 2rem;
 }
 
@@ -675,17 +675,24 @@ button.icon-button:has(.icon) {
   flex: 1 0 auto;
 }
 
-/* Side by side: what's typed on the left, formatted on the right. Each half scrolls on its own
-   (the preview follows the text). */
+/* Split Markdown view: Left / Right (data-split="lr") or Top / Bottom (data-split="tb"),
+   with optional pane swap (data-split-swap="true"). Each half scrolls on its own. */
 .note-body.split {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 2rem;
+  grid-template-rows: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+.note-body.split[data-split="tb"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.9rem;
 }
 
 .note-dialog form > .note-body.split {
   flex: 1 1 0;
-  min-height: 12rem;
+  min-height: 16rem;
 }
 
 #note-body.split > #note-text,
@@ -695,7 +702,7 @@ button.icon-button:has(.icon) {
   overflow-y: auto;
 }
 
-/* Side by side, the code editor scrolls inside its half. */
+/* Split view: the code editor scrolls inside its half. */
 #note-body.split > #note-code {
   height: 100%;
   min-height: 0;
@@ -706,16 +713,42 @@ button.icon-button:has(.icon) {
   height: 100%;
 }
 
-.note-body.split > #note-preview {
-  padding-left: 2rem;
+.note-body.split[data-split="lr"] > #note-preview {
+  padding-left: 1.5rem;
   border-left: 1px solid var(--border-soft);
 }
 
-/* Formatting toolbar above the note text, with Preview / Edit at its end. */
+.note-body.split[data-split="lr"][data-split-swap="true"] > #note-preview {
+  order: -1;
+  padding-left: 0;
+  border-left: none;
+  padding-right: 1.5rem;
+  border-right: 1px solid var(--border-soft);
+}
+
+.note-body.split[data-split="tb"] > #note-preview {
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--border-soft);
+}
+
+.note-body.split[data-split="tb"][data-split-swap="true"] > #note-preview {
+  order: -1;
+  padding-top: 0;
+  border-top: none;
+  padding-bottom: 0.9rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.note-body.split > #note-preview {
+  cursor: default;
+}
+
+/* Formatting toolbar above the note text, with layout & Preview controls at its end. */
 .note-format {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.4rem;
+  gap: 0.35rem 0.4rem;
   margin: 0 -0.3rem;
 }
 
@@ -730,6 +763,14 @@ button.icon-button:has(.icon) {
   gap: 0.1rem;
   flex: 1;
   min-width: 0;
+}
+
+.note-view-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.15rem;
+  margin-left: auto;
+  flex: none;
 }
 
 .note-format-tools button,
@@ -751,8 +792,22 @@ button.icon-button:has(.icon) {
 }
 
 .note-preview-toggle {
-  margin-left: auto;
   font-weight: 600;
+}
+
+.note-split-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.82rem;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+@media (max-width: 56rem) {
+  .split-btn-label {
+    display: none;
+  }
 }
 
 .note-preview {
@@ -821,6 +876,12 @@ button.icon-button:has(.icon) {
 
 .note-item:focus-within {
   border-color: var(--border-soft);
+}
+
+.note-item.vim-selected {
+  border-radius: 6px;
+  border-color: color-mix(in srgb, var(--btn-primary-strong) 45%, transparent);
+  background-color: var(--overlay-soft);
 }
 
 .note-item.dragging {
@@ -1127,6 +1188,62 @@ button.icon-button:has(.icon) {
   font-size: 0.74rem;
 }
 
+.sync-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.sync-trigger {
+  color: var(--text-muted);
+}
+
+.sync-trigger:hover:not(:disabled) {
+  border-color: var(--border);
+  color: var(--text-main);
+}
+
+.sync-trigger:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+
+.sync-trigger[data-syncing="true"] .icon svg {
+  animation: sync-spin 0.9s linear infinite;
+}
+
+@keyframes sync-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.vim-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background-color: var(--overlay-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--btn-primary-strong);
+  white-space: nowrap;
+}
+
+.vim-badge[data-vim-mode="insert"] {
+  border-color: color-mix(in srgb, var(--warning) 55%, transparent);
+  color: var(--warning);
+}
+
+.shortcuts-intro {
+  margin: 0;
+  font-size: 0.88rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
 /* Quick Note Switcher (Alt+O) */
 .switcher-dialog {
   width: min(36rem, calc(100vw - 2rem));
@@ -1325,7 +1442,7 @@ button.icon-button:has(.icon) {
   background-color: var(--bg-hover);
 }
 
-#note-split-toggle[aria-pressed="true"] {
+.note-split-btn[aria-pressed="true"] {
   color: var(--text-main);
   background-color: var(--overlay-soft);
 }

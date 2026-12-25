@@ -19,7 +19,7 @@
   <!-- Not deferred: sets the theme before the page is drawn. -->
   <script src="js/theme.js?v=2"></script>
   <script src="js/config.js?v=2" defer></script>
-  <script src="js/app.js?v=11" defer></script>
+  <script src="js/app.js?v=12" defer></script>
   <script src="js/update.js?v=1" defer></script>
   <script src="js/pomodoro.js?v=4" defer></script>
   <script src="js/ambient.js?v=1" defer></script>
@@ -29,16 +29,16 @@
   <script src="js/tasks-core.js?v=7" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
-  <script src="js/notebook.js?v=19" defer></script>
+  <script src="js/notebook.js?v=20" defer></script>
   <script src="js/todolist.js?v=10" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=10" defer></script>
   <script src="js/settings.js?v=4" defer></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=11">
+  <link rel="stylesheet" href="assets/css/styles.css?v=12">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
-  <link rel="stylesheet" href="assets/css/main_page.css?v=16">
-  <link rel="stylesheet" href="assets/css/notebook.css?v=20">
+  <link rel="stylesheet" href="assets/css/main_page.css?v=17">
+  <link rel="stylesheet" href="assets/css/notebook.css?v=21">
   <link rel="stylesheet" href="assets/css/calendar.css?v=12">
   <link rel="stylesheet" href="assets/css/settings.css?v=5">
   <script>
@@ -74,6 +74,10 @@
           <a href="#/settings" data-nav="settings" aria-label="Settings"><span class="nav-icon" aria-hidden="true">⚙</span><span class="nav-text">Settings</span></a>
           <a href="#/help" data-nav="help" aria-label="Help"><span class="nav-icon" aria-hidden="true">?</span><span class="nav-text">Help</span></a>
         </div>
+        <button type="button" id="shortcut-mode-toggle" class="shortcut-mode-toggle desktop-only" aria-pressed="false" title="Toggle Vim shortcut mode (Alt+Shift+V)">
+          <span class="shortcut-mode-dot" aria-hidden="true"></span>
+          <span id="shortcut-mode-label">Vim</span>
+        </button>
         <div id="navbar-signin" class="navbar-signin">
           <button id="signin-toggle" class="signin-toggle" onclick="toggleSigninMenu()">Sign In ▾</button>
           <div id="signin-menu" class="signin-menu" hidden>
@@ -159,20 +163,23 @@
         <!-- NOTES -->
         <section class="view view-notes" data-view="notes" hidden>
           <div class="notes-toolbar">
-            <label class="notes-search-wrap" title="Search notes (/)">
+            <label class="notes-search-wrap" title="Search notes">
               <span id="notes-search-icon" class="notes-search-icon" aria-hidden="true"></span>
               <input type="search" id="notes-search" placeholder="Search notes" aria-label="Search notes">
             </label>
             <div id="notes-view" class="segmented notes-view-toggle" role="group" aria-label="Notes view">
-              <button type="button" data-notes-view="active" aria-pressed="true" title="Active notes (A)">Notes</button>
-              <button type="button" data-notes-view="archived" aria-pressed="false" title="Archived notes (A)">Archive</button>
+              <button type="button" data-notes-view="active" aria-pressed="true">Notes</button>
+              <button type="button" data-notes-view="archived" aria-pressed="false">Archive</button>
             </div>
-            <button type="button" id="notes-sync-status" class="sync-pill" aria-live="polite"></button>
+            <div class="sync-group">
+              <button type="button" id="notes-sync-status" class="sync-pill" aria-live="polite"></button>
+              <button type="button" id="notes-sync-now" class="sync-pill sync-trigger" title="Sync notes with cloud now" aria-label="Sync notes with cloud now" hidden></button>
+            </div>
           </div>
           <div class="note-composer">
-            <button type="button" id="notes-new-text" class="note-composer-text" title="New plain note (C)">Take a note...</button>
-            <button type="button" id="notes-new-list" class="icon-button" title="New checklist (L)" aria-label="New checklist"></button>
-            <button type="button" id="notes-new-markdown" class="icon-button" title="New Markdown note (M)" aria-label="New Markdown note"></button>
+            <button type="button" id="notes-new-text" class="note-composer-text">Take a note...</button>
+            <button type="button" id="notes-new-list" class="icon-button" title="New checklist" aria-label="New checklist"></button>
+            <button type="button" id="notes-new-markdown" class="icon-button" title="New Markdown note" aria-label="New Markdown note"></button>
           </div>
           <div id="notes-labels" class="chip-row" aria-label="Filter by label"></div>
           <div id="notes-grid" class="notes-sections"></div>
@@ -298,13 +305,12 @@
           </div>
 
           <div class="panel help-card desktop-only">
-            <h3>Keyboard shortcuts (desktop)</h3>
-            <p>Available on desktop browsers. Press <kbd>?</kbd> anywhere (outside a text box) to open the quick shortcut reference, or <kbd>Alt+O</kbd> to jump straight to any note.</p>
+            <h3>Keyboard shortcuts (desktop Vim mode)</h3>
+            <p>Click <strong>Vim</strong> in the top bar (or press <kbd>Alt+Shift+V</kbd>) to activate shortcut mode. Press <kbd>?</kbd> anytime in Normal mode to open the shortcut reference.</p>
             <ul class="help-list">
-              <li><strong>Switch views:</strong> <kbd>1</kbd> Pomodoro · <kbd>2</kbd> Notes · <kbd>3</kbd> Calendar · <kbd>4</kbd> Settings · <kbd>5</kbd> Help</li>
-              <li><strong>Notes list:</strong> <kbd>C</kbd> new note · <kbd>L</kbd> new checklist · <kbd>M</kbd> new Markdown note · <kbd>/</kbd> search · <kbd>A</kbd> Notes/Archive · <kbd>[</kbd> / <kbd>]</kbd> switch label filter · <kbd>0</kbd> all labels · <kbd>J</kbd>/<kbd>K</kbd> or arrows select card · <kbd>Enter</kbd>/<kbd>E</kbd> open · <kbd>P</kbd> pin · <kbd>Shift+A</kbd> archive · <kbd>Shift+L</kbd> labels · <kbd>Shift+C</kbd> colour · <kbd>Shift+P</kbd> priority</li>
-              <li><strong>Inside note editor:</strong> <kbd>Ctrl+S</kbd> sync now · <kbd>Ctrl+Enter</kbd> / <kbd>Esc</kbd> save &amp; close · <kbd>Alt+[</kbd> / <kbd>Alt+]</kbd> previous / next note · <kbd>Alt+O</kbd> quick switch note · <kbd>Alt+N</kbd> new note · <kbd>Alt+L</kbd> labels · <kbd>Alt+C</kbd> colour · <kbd>Alt+P</kbd> pin · <kbd>Alt+Shift+P</kbd> priority · <kbd>Alt+A</kbd> archive · <kbd>Alt+D</kbd> add to calendar · <kbd>Alt+T</kbd> title · <kbd>Alt+B</kbd> body · <kbd>Alt+V</kbd> preview · <kbd>Alt+S</kbd> side by side</li>
-              <li><strong>Markdown &amp; checklists:</strong> <kbd>Ctrl+B</kbd> bold · <kbd>Ctrl+I</kbd> italic · <kbd>Ctrl+K</kbd> link · <kbd>Ctrl+Shift+X</kbd> strikethrough · <kbd>Alt+↑</kbd>/<kbd>↓</kbd> reorder checklist item · <kbd>Alt+Home</kbd> move item to top</li>
+              <li><strong>Switch views:</strong> <kbd>1</kbd>–<kbd>5</kbd> or <kbd>g p</kbd> Pomodoro · <kbd>g n</kbd> Notes · <kbd>g c</kbd> Calendar · <kbd>g s</kbd> Settings · <kbd>g h</kbd> Help · <kbd>o</kbd> quick switch note</li>
+              <li><strong>Notes list (Normal):</strong> <kbd>j</kbd>/<kbd>k</kbd>/<kbd>h</kbd>/<kbd>l</kbd> select card · <kbd>g g</kbd> / <kbd>G</kbd> first / last card · <kbd>Enter</kbd> open (Normal) · <kbd>i</kbd> open &amp; edit (Insert) · <kbd>n</kbd> new note · <kbd>N</kbd> new Markdown · <kbd>t</kbd> new checklist · <kbd>/</kbd> search · <kbd>g a</kbd> Notes/Archive · <kbd>[</kbd> / <kbd>]</kbd> / <kbd>0</kbd> label filters · <kbd>p</kbd> pin · <kbd>a</kbd> archive · <kbd>L</kbd>/<kbd>C</kbd>/<kbd>P</kbd> open to Labels/Colour/Priority · <kbd>w</kbd> sync now</li>
+              <li><strong>Inside note editor (Normal):</strong> <kbd>i</kbd> edit body · <kbd>A</kbd> append · <kbd>o</kbd> new line/item · <kbd>t</kbd> edit title · <kbd>Esc</kbd> Insert → Normal → close · <kbd>j</kbd>/<kbd>k</kbd> scroll or move checklist item · <kbd>x</kbd> toggle checklist item · <kbd>J</kbd>/<kbd>K</kbd>/<kbd>T</kbd> reorder item · <kbd>d d</kbd> delete item · <kbd>l</kbd> labels · <kbd>c</kbd> colour · <kbd>P</kbd> priority · <kbd>p</kbd> pin · <kbd>a</kbd> archive · <kbd>d</kbd> calendar · <kbd>v</kbd> preview · <kbd>s</kbd> cycle split (Left/Right · Top/Bottom · Off) · <kbd>S</kbd> swap split panes · <kbd>[</kbd> / <kbd>]</kbd> or <kbd>g T</kbd> / <kbd>g t</kbd> prev / next note · <kbd>w</kbd> sync · <kbd>q</kbd> / <kbd>Z Z</kbd> close</li>
             </ul>
           </div>
         </section>
@@ -316,7 +322,7 @@
         <span class="desktop-only">· <button type="button" id="shortcuts-help-trigger" class="footer-link" title="Keyboard shortcuts (?)">Shortcuts (?)</button></span>
       </footer>
 
-      <dialog id="note-dialog" class="dialog note-dialog">
+      <dialog id="note-dialog" class="dialog note-dialog" tabindex="-1">
         <form id="note-form">
           <div class="note-head">
             <input type="text" id="note-title" placeholder="Title" aria-label="Title">
@@ -336,8 +342,12 @@
               <button type="button" data-format="code" title="Code" aria-label="Code">&lt;/&gt;</button>
               <button type="button" data-format="link" title="Link (Ctrl+K)" aria-label="Link">🔗</button>
             </span>
-            <button type="button" id="note-split-toggle" class="note-preview-toggle" aria-pressed="true" title="Show the formatted note next to what you type (Alt+S)">Side by side</button>
-            <button type="button" id="note-preview-toggle" class="note-preview-toggle" aria-pressed="false" title="Toggle preview (Alt+V)">Preview</button>
+            <span class="note-view-controls" role="group" aria-label="Markdown layout">
+              <button type="button" id="note-split-toggle" class="note-preview-toggle note-split-btn" aria-pressed="true" title="Left / Right split (editor + preview)"></button>
+              <button type="button" id="note-split-stack-toggle" class="note-preview-toggle note-split-btn" aria-pressed="false" title="Top / Bottom split (editor + preview)"></button>
+              <button type="button" id="note-split-swap" class="note-preview-toggle note-split-btn" aria-pressed="false" title="Swap editor and preview panes" hidden></button>
+              <button type="button" id="note-preview-toggle" class="note-preview-toggle" aria-pressed="false" title="Toggle full preview">Preview</button>
+            </span>
           </div>
           <div id="note-body" class="note-body">
             <textarea id="note-text" rows="1" placeholder="Take a note..." aria-label="Note"></textarea>
@@ -358,11 +368,11 @@
               </div>
             </div>
             <div class="note-bar">
-              <button type="button" id="note-color-button" class="icon-button" title="Colour (Alt+C)" aria-label="Colour"></button>
-              <button type="button" id="note-priority-button" class="icon-button" title="Priority (Alt+Shift+P)" aria-label="Priority"></button>
-              <button type="button" id="note-label-button" class="icon-button" title="Labels (Alt+L)" aria-label="Labels"></button>
-              <button type="button" id="note-calendar-button" class="icon-button" title="Add to calendar (Alt+D)" aria-label="Add to calendar"></button>
-              <button type="button" id="note-archive-button" class="icon-button" title="Archive note (Alt+A)" aria-label="Archive note"></button>
+              <button type="button" id="note-color-button" class="icon-button" title="Colour" aria-label="Colour"></button>
+              <button type="button" id="note-priority-button" class="icon-button" title="Priority" aria-label="Priority"></button>
+              <button type="button" id="note-label-button" class="icon-button" title="Labels" aria-label="Labels"></button>
+              <button type="button" id="note-calendar-button" class="icon-button" title="Add to calendar" aria-label="Add to calendar"></button>
+              <button type="button" id="note-archive-button" class="icon-button" title="Archive note" aria-label="Archive note"></button>
               <div class="menu-wrap">
                 <button type="button" id="note-settings" class="icon-button" title="Note options" aria-label="Note options" aria-haspopup="menu" aria-expanded="false"></button>
                 <div id="note-menu" class="menu" role="menu" hidden>
@@ -374,8 +384,12 @@
                 </div>
               </div>
               <div class="note-meta">
+                <span id="note-vim-mode" class="vim-badge desktop-only" hidden>NORMAL</span>
                 <span id="note-edited" class="note-edited" aria-live="polite"></span>
-                <button type="button" id="note-sync-status" class="sync-pill note-sync-pill" aria-live="polite"></button>
+                <div class="sync-group">
+                  <button type="button" id="note-sync-status" class="sync-pill note-sync-pill" aria-live="polite"></button>
+                  <button type="button" id="note-sync-now" class="sync-pill note-sync-pill sync-trigger" title="Sync note with cloud now" aria-label="Sync note with cloud now" hidden></button>
+                </div>
               </div>
             </div>
           </div>
@@ -494,53 +508,57 @@
       <dialog id="shortcuts-dialog" class="dialog shortcuts-dialog" aria-labelledby="shortcuts-dialog-title">
         <div class="shortcuts-box">
           <div class="shortcuts-head">
-            <h3 id="shortcuts-dialog-title">Keyboard shortcuts</h3>
+            <h3 id="shortcuts-dialog-title">Vim Shortcut Mode</h3>
             <button type="button" id="shortcuts-dialog-close" class="icon-button" aria-label="Close">×</button>
           </div>
+          <p class="shortcuts-intro">Toggle Vim shortcut mode anytime using the <strong>Vim</strong> button in the top bar or <kbd>Alt+Shift+V</kbd>. Press <kbd>Esc</kbd> while typing to return to <strong>NORMAL</strong> mode.</p>
           <div class="shortcuts-grid">
             <section class="shortcuts-group">
-              <h4>Switch views</h4>
+              <h4>Global (Normal mode)</h4>
               <dl class="shortcuts-list">
-                <div><dt><kbd>1</kbd> – <kbd>5</kbd></dt><dd>Pomodoro, Notes, Calendar, Settings, Help</dd></div>
-                <div><dt><kbd>Alt+O</kbd></dt><dd>Quick switch to any note</dd></div>
+                <div><dt><kbd>Alt+Shift+V</kbd></dt><dd>Toggle Vim shortcut mode on / off</dd></div>
+                <div><dt><kbd>1</kbd>–<kbd>5</kbd> / <kbd>g p</kbd> <kbd>n</kbd> <kbd>c</kbd> <kbd>s</kbd> <kbd>h</kbd></dt><dd>Switch views (Pomodoro, Notes, Calendar, Settings, Help)</dd></div>
+                <div><dt><kbd>o</kbd></dt><dd>Quick switch to any note</dd></div>
                 <div><dt><kbd>?</kbd></dt><dd>Open or close this reference</dd></div>
               </dl>
             </section>
             <section class="shortcuts-group">
-              <h4>Notes page</h4>
+              <h4>Notes page (Normal mode)</h4>
               <dl class="shortcuts-list">
-                <div><dt><kbd>C</kbd> / <kbd>L</kbd> / <kbd>M</kbd></dt><dd>New plain note / checklist / Markdown note</dd></div>
-                <div><dt><kbd>/</kbd></dt><dd>Search notes (<kbd>Enter</kbd> opens first match)</dd></div>
-                <div><dt><kbd>A</kbd></dt><dd>Toggle Notes / Archive view</dd></div>
+                <div><dt><kbd>j</kbd> / <kbd>k</kbd> / <kbd>h</kbd> / <kbd>l</kbd></dt><dd>Move between note cards</dd></div>
+                <div><dt><kbd>g g</kbd> / <kbd>G</kbd></dt><dd>First / last note card</dd></div>
+                <div><dt><kbd>Enter</kbd> / <kbd>i</kbd></dt><dd>Open note (Normal) / Open &amp; edit (Insert)</dd></div>
+                <div><dt><kbd>n</kbd> / <kbd>N</kbd> / <kbd>t</kbd></dt><dd>New plain / Markdown / checklist note</dd></div>
+                <div><dt><kbd>/</kbd></dt><dd>Search notes (<kbd>Enter</kbd> opens, <kbd>Esc</kbd> exits)</dd></div>
                 <div><dt><kbd>[</kbd> / <kbd>]</kbd> / <kbd>0</kbd></dt><dd>Previous / next label filter / All labels</dd></div>
-                <div><dt><kbd>J</kbd> / <kbd>K</kbd> or Arrows</dt><dd>Move between note cards</dd></div>
-                <div><dt><kbd>Enter</kbd> / <kbd>E</kbd></dt><dd>Open selected note</dd></div>
-                <div><dt><kbd>P</kbd> / <kbd>Shift+A</kbd></dt><dd>Pin or archive selected note</dd></div>
-                <div><dt><kbd>Shift+L</kbd> / <kbd>C</kbd> / <kbd>P</kbd></dt><dd>Open selected note to Labels, Colour, or Priority</dd></div>
+                <div><dt><kbd>g a</kbd></dt><dd>Toggle Notes / Archive view</dd></div>
+                <div><dt><kbd>p</kbd> / <kbd>a</kbd></dt><dd>Pin / Archive selected note</dd></div>
+                <div><dt><kbd>L</kbd> / <kbd>C</kbd> / <kbd>P</kbd></dt><dd>Open selected note to Labels / Colour / Priority</dd></div>
+                <div><dt><kbd>w</kbd></dt><dd>Sync notes with cloud now</dd></div>
               </dl>
             </section>
             <section class="shortcuts-group">
-              <h4>Inside note editor</h4>
+              <h4>Note editor (Normal mode)</h4>
               <dl class="shortcuts-list">
-                <div><dt><kbd>Ctrl+S</kbd></dt><dd>Save &amp; sync to cloud now</dd></div>
-                <div><dt><kbd>Ctrl+Enter</kbd> / <kbd>Esc</kbd></dt><dd>Save &amp; close (or close open panel)</dd></div>
-                <div><dt><kbd>Alt+[</kbd> / <kbd>Alt+]</kbd></dt><dd>Previous / next note</dd></div>
-                <div><dt><kbd>Alt+N</kbd></dt><dd>Save &amp; create new note</dd></div>
-                <div><dt><kbd>Alt+L</kbd></dt><dd>Add or edit labels (<kbd>Tab</kbd> autocompletes)</dd></div>
-                <div><dt><kbd>Alt+C</kbd> / <kbd>Alt+Shift+P</kbd></dt><dd>Colour / Priority picker</dd></div>
-                <div><dt><kbd>Alt+P</kbd> / <kbd>Alt+A</kbd></dt><dd>Pin / Archive note</dd></div>
-                <div><dt><kbd>Alt+D</kbd></dt><dd>Add note to calendar</dd></div>
-                <div><dt><kbd>Alt+T</kbd> / <kbd>Alt+B</kbd></dt><dd>Focus Title / Body</dd></div>
-                <div><dt><kbd>Alt+V</kbd> / <kbd>Alt+S</kbd></dt><dd>Markdown Preview / Side by side</dd></div>
+                <div><dt><kbd>i</kbd> / <kbd>A</kbd> / <kbd>o</kbd> / <kbd>t</kbd></dt><dd>Insert body / Append / New line / Edit title</dd></div>
+                <div><dt><kbd>Esc</kbd></dt><dd>Insert → Normal → Close &amp; save</dd></div>
+                <div><dt><kbd>j</kbd> / <kbd>k</kbd> / <kbd>g g</kbd> / <kbd>G</kbd></dt><dd>Scroll note (or select checklist items)</dd></div>
+                <div><dt><kbd>l</kbd> / <kbd>c</kbd> / <kbd>P</kbd></dt><dd>Labels / Colour / Priority panel</dd></div>
+                <div><dt><kbd>p</kbd> / <kbd>a</kbd> / <kbd>d</kbd></dt><dd>Pin / Archive / Add to calendar</dd></div>
+                <div><dt><kbd>v</kbd> / <kbd>s</kbd> / <kbd>S</kbd></dt><dd>Preview / Cycle split (L-R, T-B, Off) / Swap panes</dd></div>
+                <div><dt><kbd>[</kbd> / <kbd>]</kbd> or <kbd>g T</kbd> / <kbd>g t</kbd></dt><dd>Previous / next note</dd></div>
+                <div><dt><kbd>n</kbd> / <kbd>O</kbd> / <kbd>g o</kbd></dt><dd>New note / Quick switch note</dd></div>
+                <div><dt><kbd>w</kbd> / <kbd>q</kbd> / <kbd>Z Z</kbd></dt><dd>Sync now / Save &amp; close</dd></div>
               </dl>
             </section>
             <section class="shortcuts-group">
-              <h4>Markdown &amp; checklists</h4>
+              <h4>Checklists &amp; Insert mode</h4>
               <dl class="shortcuts-list">
-                <div><dt><kbd>Ctrl+B</kbd> / <kbd>Ctrl+I</kbd></dt><dd>Bold / Italic</dd></div>
-                <div><dt><kbd>Ctrl+K</kbd> / <kbd>Ctrl+Shift+X</kbd></dt><dd>Link / Strikethrough</dd></div>
-                <div><dt><kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd></dt><dd>Reorder checklist item</dd></div>
-                <div><dt><kbd>Alt+Home</kbd></dt><dd>Move checklist item to top</dd></div>
+                <div><dt><kbd>x</kbd> / <kbd>Space</kbd></dt><dd>Toggle selected checklist item (Normal)</dd></div>
+                <div><dt><kbd>J</kbd> / <kbd>K</kbd> / <kbd>T</kbd></dt><dd>Move checklist item down / up / to top (Normal)</dd></div>
+                <div><dt><kbd>d d</kbd></dt><dd>Delete selected checklist item (Normal)</dd></div>
+                <div><dt><kbd>Ctrl+S</kbd> / <kbd>Ctrl+Enter</kbd></dt><dd>Sync now / Save &amp; close (always active)</dd></div>
+                <div><dt><kbd>Ctrl+B</kbd> / <kbd>I</kbd> / <kbd>K</kbd> / <kbd>Shift+X</kbd></dt><dd>Bold / Italic / Link / Strikethrough</dd></div>
               </dl>
             </section>
           </div>

@@ -62,6 +62,10 @@ const ICONS = {
 	cloudDone: "M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM10 17l-3.5-3.5 1.41-1.41L10 14.17 15.18 9l1.41 1.41L10 17z",
 	cloudOff: "M19.35 10.04C18.67 6.59 15.64 4 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46C10.21 6.23 11.08 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3 0 1.13-.64 2.11-1.56 2.62l1.45 1.45C23.16 18.16 24 16.68 24 15c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z",
 	cloudSync: "M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z",
+	sync: "M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46C19.54 15.03 20 13.57 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74C4.46 8.97 4 10.43 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z",
+	splitLR: "M3 5v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2zm8 14H5V5h6v14zm2 0V5h6v14h-6z",
+	splitTB: "M3 5v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2zm16 6H5V5h14v6zm0 8H5v-6h14v6z",
+	swap: "M6.99 11L3 15l3.99 4v-3H14v-2H6.99v-3zM21 9l-3.99-4v3H10v2h7.01v3L21 9z",
 };
 
 function icon(name, size = 18) {
@@ -224,6 +228,14 @@ function isDesktopShortcuts() {
 	return true;
 }
 
+function isVimModeActive() {
+	if (!isDesktopShortcuts()) return false;
+	if (typeof window !== "undefined" && typeof window.isShortcutModeActive === "function") {
+		return window.isShortcutModeActive();
+	}
+	return false;
+}
+
 function isEditableNoteTarget(target) {
 	if (typeof window !== "undefined" && typeof window.isEditableElement === "function") return window.isEditableElement(target);
 	if (!target || typeof target !== "object") return false;
@@ -256,6 +268,7 @@ class Notebook {
 		this.search = document.getElementById("notes-search");
 		this.viewToggle = document.getElementById("notes-view");
 		this.syncStatus = document.getElementById("notes-sync-status");
+		this.syncNowBtn = document.getElementById("notes-sync-now");
 		this.composer = document.querySelector(".note-composer");
 		this.dialog = document.getElementById("note-dialog");
 		this.switcherDialog = document.getElementById("note-switcher-dialog");
@@ -270,6 +283,10 @@ class Notebook {
 		this._switcherItems = [];
 		this._switcherIndex = 0;
 		this._syncingNow = false;
+		this.vimMode = "normal";   // "normal" | "insert" when Vim shortcut mode is active inside a note
+		this._vimChord = "";
+		this._vimChordTimer = null;
+		this._vimItemId = null;
 		this.unsaved = [];   // { isBusy, flush } for editors holding text not yet in the store (the diary box)
 		this.store = new SyncedList({
 			endpoint: "/api/storage/notebook",
@@ -322,9 +339,11 @@ class Notebook {
 					else if (typeof toast === "function") toast(["Sign in from the top bar to sync notes with the cloud."]);
 					return;
 				}
-				if (typeof syncNow === "function") syncNow();
-				else if (typeof this.store.doc.refresh === "function") this.store.doc.refresh();
+				this._triggerManualSync();
 			});
+		}
+		if (this.syncNowBtn) {
+			this.syncNowBtn.addEventListener("click", () => this._triggerManualSync());
 		}
 		document.getElementById("notes-new-text").addEventListener("click", () => this.create("plain"));
 		document.getElementById("notes-new-list").append(icon("checklist", 20));
@@ -346,6 +365,14 @@ class Notebook {
 			if (edited && edited.textContent === "Saved offline · will sync") edited.textContent = "Saved";
 		});
 		document.addEventListener("minuet:auth", () => this._renderSyncIndicators());
+		document.addEventListener("minuet:view", () => this._clearVimChord());
+		document.addEventListener("minuet:shortcut-mode", () => {
+			this._clearVimChord();
+			if (this.draft) {
+				if (isVimModeActive()) this._setVimMode("normal");
+				else this._renderVimBadge();
+			}
+		});
 		document.addEventListener("minuet:calendar", () => {
 			this.render();
 			if (this.draft) {
@@ -637,10 +664,45 @@ class Notebook {
 		button.replaceChildren(icon(info.iconName, 14), el("span", {}, info.text));
 	}
 
+	_applySyncTrigger(button, size = 14) {
+		if (!button) return;
+		const doc = this.store.doc || {};
+		const signedIn = !!doc.signedIn;
+		const syncing = this._syncingNow || doc.pending > 0 || doc.status === "syncing";
+		button.hidden = !signedIn;
+		button.disabled = syncing;
+		button.dataset.syncing = syncing ? "true" : "false";
+		button.replaceChildren(icon("sync", size), el("span", {}, syncing ? "Syncing…" : "Sync"));
+	}
+
 	_renderSyncIndicators() {
 		if (this.syncStatus) this._applySyncPill(this.syncStatus, this._syncStateInfo(null));
+		if (this.syncNowBtn) this._applySyncTrigger(this.syncNowBtn, 14);
 		const noteSync = this._part("sync-status");
 		if (noteSync && this.draft) this._applySyncPill(noteSync, this._syncStateInfo(this.draft));
+		const noteSyncNow = this._part("sync-now");
+		if (noteSyncNow && this.draft) this._applySyncTrigger(noteSyncNow, 13);
+	}
+
+	async _triggerManualSync() {
+		if (!this.store.doc.signedIn) {
+			if (typeof toggleSigninMenu === "function") toggleSigninMenu();
+			else if (typeof toast === "function") toast(["Sign in from the top bar to sync notes with the cloud."]);
+			return;
+		}
+		if (this.draft) {
+			return this._syncNowFromEditor();
+		}
+		this._syncingNow = true;
+		this._renderSyncIndicators();
+		try {
+			if (typeof this.store.doc.settle === "function") await this.store.doc.settle();
+			if (typeof syncNow === "function") await syncNow();
+			else if (typeof this.store.doc.refresh === "function") await this.store.doc.refresh();
+		} finally {
+			this._syncingNow = false;
+			this._renderSyncIndicators();
+		}
 	}
 
 	async _syncNowFromEditor() {
@@ -961,9 +1023,9 @@ class Notebook {
 		this._edit({ id: crypto.randomUUID(), type, title: "", text: "", items, color: "default", labels, pinned: false, createdAt: Date.now() }, true);
 	}
 
-	open(id) {
+	open(id, { insert = false } = {}) {
 		const note = this.store.get(id);
-		if (note) this._edit(structuredClone(note), false);
+		if (note) this._edit(structuredClone(note), false, { insert });
 	}
 
 	/* Switch to the Notes page and open a note there (used by the calendar). */
@@ -986,12 +1048,14 @@ class Notebook {
 		return document.getElementById(`note-${id}`);
 	}
 
-	_edit(note, isNew) {
+	_edit(note, isNew, { insert = false } = {}) {
 		this.draft = { text: "", items: [], labels: [], color: "default", priority: "", ...note };
 		this.draft.labels = Array.isArray(this.draft.labels) ? this.draft.labels : [];
 		this._openedLabels = [...this.draft.labels];
 		this._labelTab = null;
 		this._closeLabelMenu();
+		this._clearVimChord();
+		this._vimItemId = null;
 		this.draft.priority = normalizePriority(this.draft.priority);
 		this.draft.type = noteKind(this.draft);
 		this.draftIsNew = isNew;
@@ -1012,9 +1076,20 @@ class Notebook {
 		if (!this.dialog.open) this.dialog.showModal();
 		this._autosize();
 		this._renderSyncIndicators();
-		if (!isNew) this._part("title").focus();
-		else if (this.draft.type === "list") this._focusItem(this.draft.items[0].id);
-		else this._text.focus();
+		if (isVimModeActive()) {
+			if (isNew || insert) {
+				this._setVimMode("insert");
+				if (isNew && this.draft.type === "list") this._focusItem(this.draft.items[0].id);
+				else this._focusBody();
+			} else {
+				this._setVimMode("normal");
+			}
+		} else {
+			this._renderVimBadge();
+			if (!isNew) this._part("title").focus();
+			else if (this.draft.type === "list") this._focusItem(this.draft.items[0].id);
+			else this._text.focus();
+		}
 	}
 
 	/* Redraw everything in the editor that depends on the draft's settings. */
@@ -1042,14 +1117,39 @@ class Notebook {
 		const toggle = this._part("preview-toggle");
 		toggle.textContent = previewing ? "Edit" : "Preview";
 		toggle.setAttribute("aria-pressed", String(previewing));
-		// On a wide screen the formatted note can sit next to the text while typing.
-		const wide = this.wideScreen.matches;
-		const split = isMarkdown && !previewing && wide && this.split;
+		// Markdown split view: optional Left/Right (wide/medium screens) or Top/Bottom (all screens),
+		// plus an optional Swap button to flip editor and preview panes.
+		const canLR = this.wideScreen.matches;
+		const activeSplit = isMarkdown && !previewing
+			? (this.splitMode === "tb" ? "tb" : (this.splitMode === "lr" && canLR ? "lr" : ""))
+			: "";
+		const split = !!activeSplit;
 		const splitToggle = this._part("split-toggle");
-		splitToggle.hidden = !isMarkdown || previewing || !wide;
-		splitToggle.setAttribute("aria-pressed", String(!!this.split));
-		this._part("body").classList.toggle("split", split);
+		if (splitToggle) {
+			splitToggle.hidden = !isMarkdown || previewing || !canLR;
+			splitToggle.setAttribute("aria-pressed", String(activeSplit === "lr"));
+		}
+		const stackToggle = this._part("split-stack-toggle");
+		if (stackToggle) {
+			stackToggle.hidden = !isMarkdown || previewing;
+			stackToggle.setAttribute("aria-pressed", String(activeSplit === "tb"));
+		}
+		const swapToggle = this._part("split-swap");
+		if (swapToggle) {
+			swapToggle.hidden = !split;
+			swapToggle.setAttribute("aria-pressed", String(!!this.splitSwap));
+			swapToggle.title = activeSplit === "tb"
+				? (this.splitSwap ? "Preview on top · click to put editor on top" : "Editor on top · click to put preview on top")
+				: (this.splitSwap ? "Preview on left · click to put editor on left" : "Editor on left · click to put preview on left");
+		}
+		const body = this._part("body");
+		body.classList.toggle("split", split);
 		this.dialog.classList.toggle("split", split);
+		this.dialog.classList.toggle("split-lr", activeSplit === "lr");
+		if (activeSplit) body.dataset.split = activeSplit;
+		else delete body.dataset.split;
+		if (split && this.splitSwap) body.dataset.splitSwap = "true";
+		else delete body.dataset.splitSwap;
 		this._part("preview").hidden = !(previewing || split);
 		this._renderPreview();
 		// The text area grows to fill the editor, so a checklist hides it; left empty but shown, it
@@ -1060,8 +1160,8 @@ class Notebook {
 
 		const pin = this._part("pin");
 		pin.setAttribute("aria-pressed", String(!!draft.pinned));
-		pin.title = draft.pinned ? "Unpin note (Alt+P)" : "Pin note (Alt+P)";
-		pin.setAttribute("aria-label", draft.pinned ? "Unpin note" : "Pin note");
+		pin.title = draft.pinned ? "Unpin note" : "Pin note";
+		pin.setAttribute("aria-label", pin.title);
 
 		this._renderCalendarLinks();
 		const draftChips = [];
@@ -1075,7 +1175,7 @@ class Notebook {
 		prioButton.setAttribute("aria-pressed", String(!!prio));
 		if (prio) prioButton.dataset.priority = prio;
 		else delete prioButton.dataset.priority;
-		prioButton.title = prio ? `Priority: ${PRIORITY_LABELS[prio]} (Alt+Shift+P)` : "Priority (Alt+Shift+P)";
+		prioButton.title = prio ? `Priority: ${PRIORITY_LABELS[prio]}` : "Priority";
 		document.querySelectorAll("#note-panel-priority button").forEach(button => {
 			button.setAttribute("aria-pressed", String(button.dataset.priority === prio));
 		});
@@ -1098,7 +1198,7 @@ class Notebook {
 			const archived = !!draft.archived;
 			const archiveLabel = archived ? "Unarchive note" : "Archive note";
 			archiveButton.hidden = this.draftIsNew || fixed;
-			archiveButton.title = `${archiveLabel} (Alt+A)`;
+			archiveButton.title = archiveLabel;
 			archiveButton.setAttribute("aria-label", archiveLabel);
 			archiveButton.setAttribute("aria-pressed", String(archived));
 			archiveButton.replaceChildren(icon(archived ? "unarchive" : "archive", 20));
@@ -1442,7 +1542,8 @@ class Notebook {
 				if (this._moveItemToTop(item.id)) this._focusItem(item.id);
 			},
 		}, icon("toTop", 16)) : null;
-		const row = el("div", { class: "note-item" + (item.done ? " done" : ""), dataset: { itemId: item.id } },
+		const vimSelected = isVimModeActive() && this.vimMode === "normal" && this._vimItemId === item.id;
+		const row = el("div", { class: "note-item" + (item.done ? " done" : "") + (vimSelected ? " vim-selected" : ""), dataset: { itemId: item.id } },
 			el("div", { class: "note-item-main" },
 				dragHandle,
 				el("input", {
@@ -1620,6 +1721,7 @@ class Notebook {
 			}
 			if (wasHidden) {
 				if (id === "panel-labels") {
+					if (isVimModeActive()) this._setVimMode("insert");
 					const input = this._part("labels");
 					input.focus();
 					if (typeof input.setSelectionRange === "function") input.setSelectionRange(input.value.length, input.value.length);
@@ -1627,6 +1729,8 @@ class Notebook {
 					const activeBtn = this._part(id).querySelector?.('[aria-pressed="true"]') || this._part(id).children?.[0];
 					if (activeBtn && typeof activeBtn.focus === "function") activeBtn.focus();
 				}
+			} else if (isVimModeActive()) {
+				this._setVimMode("normal");
 			} else {
 				this._focusBody();
 			}
@@ -1640,6 +1744,14 @@ class Notebook {
 		if (archiveButton) archiveButton.addEventListener("click", () => this._toggleArchiveDraft());
 		const syncBtn = this._part("sync-status");
 		if (syncBtn) syncBtn.addEventListener("click", () => this._syncNowFromEditor());
+		const noteSyncNow = this._part("sync-now");
+		if (noteSyncNow) noteSyncNow.addEventListener("click", () => this._syncNowFromEditor());
+		this.dialog.addEventListener("focusin", event => {
+			if (!this.draft || !isVimModeActive()) return;
+			if (isEditableNoteTarget(event.target) && this.vimMode !== "insert") {
+				this._setVimMode("insert");
+			}
+		});
 		const menu = this._part("menu");
 		const setMenu = open => {
 			menu.hidden = !open;
@@ -1730,6 +1842,10 @@ class Notebook {
 			}
 			if (event.key === "Enter") {
 				event.preventDefault();
+				if (isVimModeActive()) {
+					this._part("panel-labels").hidden = true;
+					this._setVimMode("normal");
+				}
 				return;
 			}
 			if (event.key !== "Tab" || event.shiftKey || hasModifier) return;
@@ -1759,6 +1875,11 @@ class Notebook {
 		this.dialog.addEventListener("close", () => {
 			this._labelTab = null;
 			this._closeLabelMenu();
+			this._clearVimChord();
+			this._vimItemId = null;
+			if (typeof window !== "undefined" && typeof window.setVimIndicator === "function") {
+				window.setVimIndicator("normal", "");
+			}
 			this._saveDraft();
 		});
 	}
@@ -1834,27 +1955,83 @@ class Notebook {
 	}
 
 	/* The formatting toolbar, Ctrl+B / I / K, and switching between writing and the formatted view. */
+	get split() {
+		return this.splitMode !== "off";
+	}
+
+	set split(value) {
+		this.splitMode = value ? "lr" : "off";
+	}
+
+	_setSplitMode(mode) {
+		const next = mode === "lr" || mode === "tb" ? mode : "off";
+		this.splitMode = next;
+		try { localStorage.setItem("note_split", next); } catch { /* not remembered */ }
+		this._renderDraft();
+	}
+
+	_cycleSplitMode() {
+		const canLR = this.wideScreen?.matches;
+		const order = canLR ? ["off", "lr", "tb"] : ["off", "tb"];
+		const idx = order.indexOf(this.splitMode);
+		const next = order[(idx === -1 ? 0 : idx + 1) % order.length];
+		this._setSplitMode(next);
+	}
+
+	_toggleSplitSwap() {
+		this.splitSwap = !this.splitSwap;
+		try { localStorage.setItem("note_split_swap", this.splitSwap ? "on" : "off"); } catch { /* not remembered */ }
+		this._renderDraft();
+	}
+
 	_bindFormatting() {
 		const text = this._part("text");
 		const setPreview = on => {
 			this.previewing = on;
 			this._renderDraft();
-			if (!on) this._text.focus();
+			if (!on && !isVimModeActive()) this._text.focus();
 		};
 		this._part("preview-toggle").addEventListener("click", () => setPreview(!this.previewing));
-		this.wideScreen = matchMedia("(min-width: 64rem)");
-		try { this.split = localStorage.getItem("note_split") !== "off"; } catch { this.split = true; }
-		this._part("split-toggle").addEventListener("click", () => {
-			this.split = !this.split;
-			try { localStorage.setItem("note_split", this.split ? "on" : "off"); } catch { /* not remembered */ }
-			this._renderDraft();
-			this._text.focus();
-		});
+		this.wideScreen = matchMedia("(min-width: 40rem)");
+		try {
+			const saved = localStorage.getItem("note_split");
+			if (saved === "tb") this.splitMode = "tb";
+			else if (saved === "off") this.splitMode = "off";
+			else this.splitMode = "lr";
+		} catch {
+			this.splitMode = "lr";
+		}
+		try { this.splitSwap = localStorage.getItem("note_split_swap") === "on"; } catch { this.splitSwap = false; }
+
+		const splitToggle = this._part("split-toggle");
+		if (splitToggle) {
+			splitToggle.replaceChildren(icon("splitLR", 16), el("span", { class: "split-btn-label" }, "Left / Right"));
+			splitToggle.addEventListener("click", () => {
+				this._setSplitMode(this.splitMode === "lr" ? "off" : "lr");
+				if (!isVimModeActive()) this._text.focus();
+			});
+		}
+		const stackToggle = this._part("split-stack-toggle");
+		if (stackToggle) {
+			stackToggle.replaceChildren(icon("splitTB", 16), el("span", { class: "split-btn-label" }, "Top / Bottom"));
+			stackToggle.addEventListener("click", () => {
+				this._setSplitMode(this.splitMode === "tb" ? "off" : "tb");
+				if (!isVimModeActive()) this._text.focus();
+			});
+		}
+		const swapToggle = this._part("split-swap");
+		if (swapToggle) {
+			swapToggle.replaceChildren(icon("swap", 16), el("span", { class: "split-btn-label" }, "Swap"));
+			swapToggle.addEventListener("click", () => {
+				this._toggleSplitSwap();
+				if (!isVimModeActive()) this._text.focus();
+			});
+		}
 		this.wideScreen.addEventListener("change", () => { if (this.draft) this._renderDraft(); });
 		text.addEventListener("scroll", () => this._followScroll(text));
-		// Clicking the formatted text goes back to editing, except on a link or inside a selection.
+		// Clicking the formatted text in Preview-only mode goes back to editing, except on a link or inside a selection.
 		this._part("preview").addEventListener("click", event => {
-			if (event.target.closest("a") || String(getSelection())) return;
+			if (!this.previewing || event.target.closest("a") || String(getSelection())) return;
 			setPreview(false);
 		});
 		this._part("format-tools").addEventListener("click", event => {
@@ -1874,13 +2051,110 @@ class Notebook {
 		});
 	}
 
-	/* ---------- Keyboard shortcuts & Quick Switcher ---------- */
+	/* ---------- Vim Shortcut Mode & Quick Switcher ---------- */
 
-	_focusBody() {
+	_renderVimBadge() {
+		const badge = this._part("vim-mode");
+		const active = isVimModeActive() && !!this.draft;
+		if (this.dialog && this.dialog.dataset) {
+			if (active) this.dialog.dataset.vimMode = this.vimMode;
+			else delete this.dialog.dataset.vimMode;
+		}
+		if (badge) {
+			badge.hidden = !active;
+			if (active) {
+				badge.dataset.vimMode = this.vimMode;
+				const label = this.vimMode === "insert" ? "INSERT" : "NORMAL";
+				badge.textContent = this._vimChord ? `${label}  ${this._vimChord}` : label;
+			}
+		}
+		if (typeof window !== "undefined" && typeof window.setVimIndicator === "function") {
+			window.setVimIndicator(active ? this.vimMode : "normal", this._vimChord);
+		}
+	}
+
+	_clearVimChord() {
+		clearTimeout(this._vimChordTimer);
+		this._vimChordTimer = null;
+		if (this._vimChord) {
+			this._vimChord = "";
+			this._renderVimBadge();
+		}
+	}
+
+	_setVimChord(chord) {
+		clearTimeout(this._vimChordTimer);
+		this._vimChord = chord;
+		this._renderVimBadge();
+		if (chord) {
+			this._vimChordTimer = setTimeout(() => this._clearVimChord(), 900);
+		}
+	}
+
+	_orderedDraftItems() {
+		if (!this.draft || this.draft.type !== "list") return [];
+		const items = this.draft.items || [];
+		return [...items.filter(item => !item.done), ...items.filter(item => !!item.done)];
+	}
+
+	_ensureVimItemSelected() {
+		const ordered = this._orderedDraftItems();
+		if (!ordered.length) {
+			this._vimItemId = null;
+			return null;
+		}
+		if (!ordered.some(item => item.id === this._vimItemId)) {
+			this._vimItemId = ordered[0].id;
+		}
+		return ordered.find(item => item.id === this._vimItemId) || null;
+	}
+
+	_moveVimItemSelection(delta) {
+		const ordered = this._orderedDraftItems();
+		if (!ordered.length) return;
+		const index = ordered.findIndex(item => item.id === this._vimItemId);
+		const nextIndex = index === -1
+			? (delta > 0 ? 0 : ordered.length - 1)
+			: Math.max(0, Math.min(ordered.length - 1, index + delta));
+		this._vimItemId = ordered[nextIndex].id;
+		this._renderItems();
+		const row = this._part("items")?.querySelector?.(`.note-item[data-item-id="${this._vimItemId}"]`);
+		if (row && typeof row.scrollIntoView === "function") row.scrollIntoView({ block: "nearest" });
+	}
+
+	_setVimMode(mode) {
+		this.vimMode = mode === "insert" ? "insert" : "normal";
+		this._clearVimChord();
+		if (this.vimMode === "normal" && this.draft) {
+			const active = typeof document !== "undefined" ? document.activeElement : null;
+			if (active && isEditableNoteTarget(active) && typeof active.blur === "function") {
+				active.blur();
+			}
+			if (this.dialog && typeof this.dialog.focus === "function") {
+				this.dialog.focus({ preventScroll: true });
+			}
+			if (this.draft.type === "list") {
+				this._ensureVimItemSelected();
+				this._renderItems();
+			}
+		} else if (this.vimMode === "insert" && this.draft && this.draft.type === "list") {
+			this._renderItems();
+		}
+		this._renderVimBadge();
+	}
+
+	_focusBody({ atEnd = false, newLine = false } = {}) {
 		if (!this.draft) return;
 		if (this.draft.type === "list") {
-			const firstOpen = (this.draft.items || []).find(item => !item.done);
-			if (firstOpen) this._focusItem(firstOpen.id);
+			if (newLine || atEnd) {
+				const selected = this.draft.items.find(item => item.id === this._vimItemId);
+				this._addItem(newLine ? selected : undefined);
+				return;
+			}
+			const target = this.draft.items.find(item => item.id === this._vimItemId)
+				|| (this.draft.items || []).find(item => !item.done)
+				|| (this.draft.items || [])[0];
+			if (target) this._focusItem(target.id);
 			else this._addItem();
 			return;
 		}
@@ -1888,7 +2162,28 @@ class Notebook {
 			this.previewing = false;
 			this._renderDraft();
 		}
+		if (newLine) {
+			const val = this._text.value || "";
+			const insert = val && !val.endsWith("\n") ? "\n" : "";
+			if (insert) this._text.replace(val.length, val.length, insert, val.length + 1, val.length + 1);
+		}
 		this._text.focus();
+		if (atEnd || newLine) {
+			const end = (this._text.value || "").length;
+			if (!this.useCode && typeof this._part("text").setSelectionRange === "function") {
+				this._part("text").setSelectionRange(end, end);
+			} else if (this.useCode && typeof this._text.replace === "function") {
+				this._text.replace(end, end, "", end, end);
+			}
+		}
+	}
+
+	_scrollEditor(deltaY, edge = null) {
+		const form = this._part("form");
+		if (!form) return;
+		if (edge === "top") form.scrollTop = 0;
+		else if (edge === "bottom") form.scrollTop = form.scrollHeight || 0;
+		else form.scrollTop = (form.scrollTop || 0) + deltaY;
 	}
 
 	_switchAdjacentNote(delta) {
@@ -1901,7 +2196,7 @@ class Notebook {
 		if (!target || target.id === currentId) return;
 		this._saveDraft();
 		const fresh = this.store.get(target.id);
-		if (fresh) this._edit(structuredClone(fresh), false);
+		if (fresh) this._edit(structuredClone(fresh), false, { insert: false });
 	}
 
 	_createAnotherFromEditor() {
@@ -1911,10 +2206,25 @@ class Notebook {
 		this.create(kind);
 	}
 
+	_movePanelFocus(panelId, delta) {
+		const panel = this._part(panelId);
+		if (!panel || panel.hidden) return false;
+		const buttons = [...(panel.children || [])].filter(c => typeof c === "object" && typeof c.focus === "function");
+		if (!buttons.length) return false;
+		const active = typeof document !== "undefined" ? document.activeElement : null;
+		const idx = buttons.indexOf(active);
+		const next = buttons[idx === -1 ? 0 : (idx + delta + buttons.length) % buttons.length];
+		if (next) next.focus();
+		return true;
+	}
+
 	_onEditorKeydown(event) {
 		if (!this.draft || event.isComposing || !isDesktopShortcuts()) return;
 		const mod = !!(event.ctrlKey || event.metaKey);
-		const lower = (event.key || "").toLowerCase();
+		const key = event.key || "";
+		const lower = key.toLowerCase();
+
+		// Standard desktop save/close shortcuts work in both Vim mode and standard mode.
 		if (mod && !event.altKey && !event.shiftKey) {
 			if (lower === "s") {
 				event.preventDefault();
@@ -1922,33 +2232,246 @@ class Notebook {
 				this._syncNowFromEditor();
 				return;
 			}
-			if (event.key === "Enter") {
+			if (key === "Enter") {
 				event.preventDefault();
 				event.stopPropagation?.();
 				this.dialog.close();
 				return;
 			}
 		}
-		if (!event.altKey || mod) return;
-		const key = altShortcutKey(event);
-		if (event.shiftKey) {
-			if (key === "p") {
-				event.preventDefault();
-				event.stopPropagation?.();
-				this._togglePanel("panel-priority");
-			}
-			return;
-		}
+
+		// Everything below is Vim shortcut mode only.
+		if (!isVimModeActive()) return;
+		if (mod || event.altKey) return;
+
 		const handled = () => {
 			event.preventDefault();
 			event.stopPropagation?.();
 		};
-		if (key === "l") {
+
+		// INSERT mode: let typing happen normally; Escape steps back to NORMAL mode (never closes the note abruptly).
+		if (this.vimMode === "insert") {
+			if (key === "Escape") {
+				if (this._labelMenu) {
+					handled();
+					this._closeLabelMenu();
+					return;
+				}
+				const openPanel = ["panel-labels", "panel-colors", "panel-priority"].find(p => !this._part(p).hidden);
+				if (openPanel) {
+					handled();
+					this._part(openPanel).hidden = true;
+					this._labelTab = null;
+					this._closeLabelMenu();
+					this._setVimMode("normal");
+					return;
+				}
+				handled();
+				this._setVimMode("normal");
+			}
+			return;
+		}
+
+		// NORMAL mode inside the note editor.
+		const openPicker = ["panel-colors", "panel-priority"].find(p => !this._part(p).hidden);
+		if (openPicker) {
+			if (key === "Escape" || key === "q") {
+				handled();
+				this._part(openPicker).hidden = true;
+				this._setVimMode("normal");
+				return;
+			}
+			if (key === "h" || key === "ArrowLeft") {
+				handled();
+				this._movePanelFocus(openPicker, -1);
+				return;
+			}
+			if (key === "l" || key === "ArrowRight") {
+				handled();
+				this._movePanelFocus(openPicker, 1);
+				return;
+			}
+			if (key === "Enter" || key === " ") {
+				const active = typeof document !== "undefined" ? document.activeElement : null;
+				if (active && (this._part(openPicker).children || []).includes(active)) {
+					handled();
+					if (typeof active.click === "function") active.click();
+					else active.dispatch?.("click");
+					this._part(openPicker).hidden = true;
+					this._setVimMode("normal");
+					return;
+				}
+			}
+		}
+
+		if (key === "Escape") {
+			const menu = this._part("menu");
+			if (menu && !menu.hidden) {
+				handled();
+				menu.hidden = true;
+				this._part("settings").setAttribute("aria-expanded", "false");
+				return;
+			}
+			if (this._vimChord) {
+				handled();
+				this._clearVimChord();
+				return;
+			}
+			handled();
+			this.dialog.close();
+			return;
+		}
+
+		// Handle pending 2-key Vim chords (gg, gt, gT, go, ZZ, dd).
+		if (this._vimChord) {
+			const chord = this._vimChord;
+			this._clearVimChord();
+			if (chord === "g") {
+				if (key === "g") {
+					handled();
+					if (this.draft.type === "list") {
+						const ordered = this._orderedDraftItems();
+						if (ordered.length) {
+							this._vimItemId = ordered[0].id;
+							this._renderItems();
+						}
+					} else {
+						this._scrollEditor(0, "top");
+					}
+					return;
+				}
+				if (key === "t") {
+					handled();
+					this._switchAdjacentNote(1);
+					return;
+				}
+				if (key === "T") {
+					handled();
+					this._switchAdjacentNote(-1);
+					return;
+				}
+				if (key === "o") {
+					handled();
+					this.openSwitcher();
+					return;
+				}
+			} else if (chord === "Z" && key === "Z") {
+				handled();
+				this.dialog.close();
+				return;
+			} else if (chord === "d" && key === "d" && this.draft.type === "list") {
+				handled();
+				const item = this._ensureVimItemSelected();
+				if (item) {
+					const ordered = this._orderedDraftItems();
+					const idx = ordered.findIndex(other => other.id === item.id);
+					this.draft.items = this.draft.items.filter(other => other.id !== item.id);
+					const remaining = this._orderedDraftItems();
+					this._vimItemId = remaining.length ? remaining[Math.min(idx, remaining.length - 1)].id : null;
+					this._renderItems();
+					this._scheduleAutosave();
+				}
+				return;
+			}
+			return;
+		}
+
+		if (key === "g" || key === "Z") {
+			handled();
+			this._setVimChord(key);
+			return;
+		}
+		if (key === "d") {
+			handled();
+			if (this.draft.type === "list") this._setVimChord("d");
+			else this._addNoteToCalendar();
+			return;
+		}
+		if (key === "D") {
+			handled();
+			this._addNoteToCalendar();
+			return;
+		}
+		if (key === "?") {
+			handled();
+			if (typeof window !== "undefined" && typeof window.toggleShortcutsDialog === "function") window.toggleShortcutsDialog();
+			return;
+		}
+		if (key === "i") {
+			handled();
+			this._setVimMode("insert");
+			this._focusBody();
+		} else if (key === "A") {
+			handled();
+			this._setVimMode("insert");
+			this._focusBody({ atEnd: true });
+		} else if (key === "o") {
+			handled();
+			this._setVimMode("insert");
+			this._focusBody({ newLine: true });
+		} else if (key === "O") {
+			handled();
+			this.openSwitcher();
+		} else if (key === "t") {
+			handled();
+			this._setVimMode("insert");
+			this._part("title").focus();
+		} else if (key === "j" || key === "ArrowDown") {
+			handled();
+			if (this.draft.type === "list") this._moveVimItemSelection(1);
+			else this._scrollEditor(64);
+		} else if (key === "k" || key === "ArrowUp") {
+			handled();
+			if (this.draft.type === "list") this._moveVimItemSelection(-1);
+			else this._scrollEditor(-64);
+		} else if (key === "G") {
+			handled();
+			if (this.draft.type === "list") {
+				const ordered = this._orderedDraftItems();
+				if (ordered.length) {
+					this._vimItemId = ordered[ordered.length - 1].id;
+					this._renderItems();
+				}
+			} else {
+				this._scrollEditor(0, "bottom");
+			}
+		} else if ((key === "x" || key === " ") && this.draft.type === "list") {
+			handled();
+			const item = this._ensureVimItemSelected();
+			if (item) {
+				item.done = !item.done;
+				this._renderItems();
+				this._scheduleAutosave();
+				const cal = getCalendarView();
+				if (cal && typeof cal.syncChecklistItemDone === "function") {
+					cal.syncChecklistItemDone(this.draft.id, item.id, item.done);
+				}
+			}
+		} else if (key === "Enter" && this.draft.type === "list") {
+			handled();
+			this._setVimMode("insert");
+			this._focusBody();
+		} else if (key === "J" && this.draft.type === "list") {
+			handled();
+			const item = this._ensureVimItemSelected();
+			if (item) this._moveItemBy(item.id, 1);
+		} else if (key === "K" && this.draft.type === "list") {
+			handled();
+			const item = this._ensureVimItemSelected();
+			if (item) this._moveItemBy(item.id, -1);
+		} else if (key === "T" && this.draft.type === "list") {
+			handled();
+			const item = this._ensureVimItemSelected();
+			if (item) this._moveItemToTop(item.id);
+		} else if (key === "l") {
 			handled();
 			this._togglePanel("panel-labels");
 		} else if (key === "c") {
 			handled();
 			this._togglePanel("panel-colors");
+		} else if (key === "P") {
+			handled();
+			this._togglePanel("panel-priority");
 		} else if (key === "p") {
 			handled();
 			this.draft.pinned = !this.draft.pinned;
@@ -1957,38 +2480,31 @@ class Notebook {
 		} else if (key === "a") {
 			handled();
 			this._toggleArchiveDraft();
-		} else if (key === "d") {
-			handled();
-			this._addNoteToCalendar();
 		} else if (key === "v" && this.draft.type === "markdown") {
 			handled();
 			this.previewing = !this.previewing;
 			this._renderDraft();
-			if (!this.previewing) this._text.focus();
-		} else if (key === "s" && this.draft.type === "markdown" && this.wideScreen?.matches && !this.previewing) {
+		} else if (key === "s" && this.draft.type === "markdown" && !this.previewing) {
 			handled();
-			this.split = !this.split;
-			try { localStorage.setItem("note_split", this.split ? "on" : "off"); } catch { /* not remembered */ }
-			this._renderDraft();
-			this._text.focus();
-		} else if (key === "t") {
+			this._cycleSplitMode();
+		} else if (key === "S" && this.draft.type === "markdown" && !this.previewing && this.split) {
 			handled();
-			this._part("title").focus();
-		} else if (key === "b") {
-			handled();
-			this._focusBody();
-		} else if (key === "[" || key === "pageup") {
+			this._toggleSplitSwap();
+		} else if (key === "[") {
 			handled();
 			this._switchAdjacentNote(-1);
-		} else if (key === "]" || key === "pagedown") {
+		} else if (key === "]") {
 			handled();
 			this._switchAdjacentNote(1);
 		} else if (key === "n") {
 			handled();
 			this._createAnotherFromEditor();
-		} else if (key === "o") {
+		} else if (key === "w") {
 			handled();
-			this.openSwitcher();
+			this._syncNowFromEditor();
+		} else if (key === "q") {
+			handled();
+			this.dialog.close();
 		}
 	}
 
@@ -2010,6 +2526,15 @@ class Notebook {
 		if (typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "nearest" });
 	}
 
+	_focusCardAt(index) {
+		const cards = this._cardElements();
+		if (!cards.length) return;
+		const target = cards[Math.max(0, Math.min(cards.length - 1, index))];
+		if (!target) return;
+		target.focus();
+		if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "nearest" });
+	}
+
 	_moveCardFocus(delta) {
 		const cards = this._cardElements();
 		if (!cards.length) return;
@@ -2019,10 +2544,7 @@ class Notebook {
 		const nextIndex = index === -1
 			? (delta > 0 ? 0 : cards.length - 1)
 			: (index + delta + cards.length) % cards.length;
-		const target = cards[nextIndex];
-		if (!target) return;
-		target.focus();
-		if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "nearest" });
+		this._focusCardAt(nextIndex);
 	}
 
 	_cycleLabel(delta) {
@@ -2042,98 +2564,120 @@ class Notebook {
 	}
 
 	_onDocumentKeydown(event) {
-		if (!isDesktopShortcuts() || event.isComposing || event.defaultPrevented) return;
-		// Alt+O: Quick switch to any note from anywhere in the app (except inside other utility dialogs).
-		if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && altShortcutKey(event) === "o") {
-			if (this.switcherDialog && this.switcherDialog.open) {
-				event.preventDefault();
-				this.switcherDialog.close();
-				return;
-			}
-			const otherDialog = typeof document.querySelector === "function" && document.querySelector("dialog[open]:not(#note-dialog)");
-			if (otherDialog) return;
+		if (!isVimModeActive() || event.isComposing) return;
+		if (event.defaultPrevented) {
+			this._clearVimChord();
+			return;
+		}
+		if (this.draft || (this.dialog && this.dialog.open) || (this.switcherDialog && this.switcherDialog.open)) return;
+		if (typeof document.querySelector === "function" && document.querySelector("dialog[open]")) return;
+		if (event.ctrlKey || event.metaKey || event.altKey) {
+			this._clearVimChord();
+			return;
+		}
+		if (isEditableNoteTarget(event.target)) {
+			this._clearVimChord();
+			return;
+		}
+
+		const key = event.key || "";
+
+		// Quick Note Switcher works from any view in Normal mode.
+		if (key === "o" && !this._vimChord) {
 			event.preventDefault();
 			this.openSwitcher();
 			return;
 		}
 
-		// Notes-page single-key shortcuts: only when Notes view is active, no dialog is open, and not typing.
-		if (typeof currentView === "function" && currentView() !== "notes") return;
-		if (this.draft || (this.dialog && this.dialog.open) || (this.switcherDialog && this.switcherDialog.open)) return;
-		if (typeof document.querySelector === "function" && document.querySelector("dialog[open]")) return;
-		if (event.ctrlKey || event.metaKey || event.altKey) return;
-		if (isEditableNoteTarget(event.target)) return;
+		// Notes-page Vim commands.
+		if (typeof currentView === "function" && currentView() !== "notes") {
+			this._clearVimChord();
+			return;
+		}
 
-		const key = event.key || "";
-		const lower = key.toLowerCase();
-		const focusedId = this._focusedCardNoteId();
-
-		if (!event.shiftKey) {
-			if (key === "/") {
+		if (this._vimChord === "g") {
+			this._clearVimChord();
+			if (key === "g") {
 				event.preventDefault();
-				this.search.focus();
-				if (typeof this.search.select === "function") this.search.select();
-			} else if (lower === "c") {
-				event.preventDefault();
-				this.create("plain");
-			} else if (lower === "l") {
-				event.preventDefault();
-				this.create("list");
-			} else if (lower === "m") {
-				event.preventDefault();
-				this.create("markdown");
-			} else if (lower === "a") {
+				this._focusCardAt(0);
+				return;
+			}
+			if (key === "a") {
 				event.preventDefault();
 				this.setView(!this.archived);
-			} else if (key === "[") {
-				event.preventDefault();
-				this._cycleLabel(-1);
-			} else if (key === "]") {
-				event.preventDefault();
-				this._cycleLabel(1);
-			} else if (key === "0") {
-				if (this.label !== null) {
-					event.preventDefault();
-					this.label = null;
-					this.render();
-				}
-			} else if (lower === "j" || key === "ArrowDown" || key === "ArrowRight") {
-				event.preventDefault();
-				this._moveCardFocus(1);
-			} else if (lower === "k" || key === "ArrowUp" || key === "ArrowLeft") {
-				event.preventDefault();
-				this._moveCardFocus(-1);
-			} else if (lower === "e" && focusedId) {
-				event.preventDefault();
-				this.open(focusedId);
-			} else if (lower === "p" && focusedId) {
-				const note = this.store.get(focusedId);
-				if (note && !note.archived) {
-					event.preventDefault();
-					this.store.upsert({ ...note, pinned: !note.pinned });
-					this._focusCardById(focusedId);
-				}
+				return;
 			}
 			return;
 		}
 
-		// Shift shortcuts act on the currently focused note card.
-		if (!focusedId) return;
-		if (lower === "a") {
+		const focusedId = this._focusedCardNoteId();
+
+		if (key === "g") {
+			this._setVimChord("g");
+			return;
+		}
+		if (key === "G") {
+			event.preventDefault();
+			this._focusCardAt(this._cardElements().length - 1);
+		} else if (key === "/") {
+			event.preventDefault();
+			this.search.focus();
+			if (typeof this.search.select === "function") this.search.select();
+		} else if (key === "n") {
+			event.preventDefault();
+			this.create("plain");
+		} else if (key === "N") {
+			event.preventDefault();
+			this.create("markdown");
+		} else if (key === "t") {
+			event.preventDefault();
+			this.create("list");
+		} else if (key === "[") {
+			event.preventDefault();
+			this._cycleLabel(-1);
+		} else if (key === "]") {
+			event.preventDefault();
+			this._cycleLabel(1);
+		} else if (key === "0") {
+			if (this.label !== null) {
+				event.preventDefault();
+				this.label = null;
+				this.render();
+			}
+		} else if (key === "w") {
+			event.preventDefault();
+			this._triggerManualSync();
+		} else if (key === "j" || key === "l" || key === "ArrowDown" || key === "ArrowRight") {
+			event.preventDefault();
+			this._moveCardFocus(1);
+		} else if (key === "k" || key === "h" || key === "ArrowUp" || key === "ArrowLeft") {
+			event.preventDefault();
+			this._moveCardFocus(-1);
+		} else if (key === "i" && focusedId) {
+			event.preventDefault();
+			this.open(focusedId, { insert: true });
+		} else if (key === "p" && focusedId) {
+			const note = this.store.get(focusedId);
+			if (note && !note.archived) {
+				event.preventDefault();
+				this.store.upsert({ ...note, pinned: !note.pinned });
+				this._focusCardById(focusedId);
+			}
+		} else if (key === "a" && focusedId) {
 			const note = this.store.get(focusedId);
 			if (note && !isDefaultNote(note)) {
 				event.preventDefault();
 				this.setArchived(focusedId, !note.archived);
 			}
-		} else if (lower === "l") {
+		} else if (key === "L" && focusedId) {
 			event.preventDefault();
 			this.open(focusedId);
 			this._togglePanel("panel-labels");
-		} else if (lower === "c") {
+		} else if (key === "C" && focusedId) {
 			event.preventDefault();
 			this.open(focusedId);
 			this._togglePanel("panel-colors");
-		} else if (lower === "p") {
+		} else if (key === "P" && focusedId) {
 			event.preventDefault();
 			this.open(focusedId);
 			this._togglePanel("panel-priority");
@@ -2148,13 +2692,15 @@ class Notebook {
 		});
 		this.switcherInput.addEventListener("keydown", event => {
 			if (event.isComposing) return;
-			if (event.key === "ArrowDown") {
+			const next = event.key === "ArrowDown" || (event.ctrlKey && (event.key === "j" || event.key === "n"));
+			const prev = event.key === "ArrowUp" || (event.ctrlKey && (event.key === "k" || event.key === "p"));
+			if (next) {
 				event.preventDefault();
 				if (this._switcherItems.length) {
 					this._switcherIndex = (this._switcherIndex + 1) % this._switcherItems.length;
 					this._renderSwitcherSelection();
 				}
-			} else if (event.key === "ArrowUp") {
+			} else if (prev) {
 				event.preventDefault();
 				if (this._switcherItems.length) {
 					this._switcherIndex = (this._switcherIndex - 1 + this._switcherItems.length) % this._switcherItems.length;
