@@ -63,8 +63,8 @@ test('MCP requires a valid token; revoked, expired and malformed ones are refuse
     const created = await newToken(['read']);
     assert.match(created.token, /^mnt_[\w-]{43}$/);
     assert.strictEqual((await rpc(created.token, 'ping')).status, 200);
-    // The token also works in the URL, for clients that can only be given an address.
-    assert.strictEqual((await rpc(created.token, 'ping', undefined, { query: `?token=${created.token}`, header: false })).status, 200);
+    // Query-string token auth (?token=...) is rejected; Authorization: Bearer header is required.
+    assert.strictEqual((await rpc(created.token, 'ping', undefined, { query: `?token=${created.token}`, header: false })).status, 401);
 
     // Only a hash is stored, and the list never returns the secret.
     const row = env.db.sqlite.prepare('SELECT * FROM api_tokens').get();
@@ -502,4 +502,63 @@ test('Token change log can be cleared (all, older than N days, or single entry) 
     // All actual events and notes remain intact.
     assert.deepStrictEqual((await stored(calendarApi)).events.map(e => e.title), ['Keep me 1', 'Keep me 2']);
     assert.ok((await stored(notebookApi)).notes.some(n => n.title === 'Keep note'));
+});
+
+test('Suggest tokens cannot delete calendar events via due="" or toggle committed task completion', async () => {
+    const { newToken, call, stored } = await setup();
+    const suggest = (await newToken(['read', 'suggest'], 'S')).token;
+    const manage = (await newToken(ALL, 'M')).token;
+
+    // Create a note and a standalone suggested event; link them with suggest, then try to delete via due="".
+    const note = await call(suggest, 'create_note', { title: 'Linked', text: 'Body' });
+    const ev = await call(suggest, 'add_event', { title: 'Standalone event', start: `${day}T10:00` });
+    await call(suggest, 'update_event', { id: ev.id, note_id: note.id });
+    await assert.rejects(call(suggest, 'update_note', { id: note.id, due: '' }), /manage/);
+    assert.strictEqual((await stored(calendarApi)).events.length, 1);
+
+    // Manage token can remove it via due="".
+    await call(manage, 'update_note', { id: note.id, due: '' });
+    assert.strictEqual((await stored(calendarApi)).events.length, 0);
+
+    // Suggest token cannot toggle done on a committed calendar task (directly or via linked todo).
+    const todo = await call(manage, 'add_todo', { text: 'Committed task', due: `${day}T14:00`, status: 'committed' });
+    const committedId = todo.todo.calendar_events[0].id;
+    await assert.rejects(call(suggest, 'update_event', { id: committedId, done: true }), /manage/);
+    await assert.rejects(call(suggest, 'update_todo', { id: todo.id, done: true }), /manage/);
+    assert.strictEqual((await stored(calendarApi)).events.find(e => e.id === committedId).done, false);
+});
+
+test('MCP enforces payload, batch, and workspace document size limits', async () => {
+    const { env, newToken, call } = await setup();
+    const token = (await newToken(['read', 'suggest'], 'S')).token;
+
+    // Oversized HTTP body rejected with 413.
+    const bigBody = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping', params: { pad: 'x'.repeat(600 * 1024) } });
+    const bigRes = await mcp.onRequestPost({
+        env,
+        request: new Request('http://localhost/api/mcp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: bigBody,
+        }),
+    });
+    assert.strictEqual(bigRes.status, 413);
+
+    // Oversized JSON-RPC batch rejected with 400.
+    const bigBatch = Array.from({ length: 25 }, (_, i) => ({ jsonrpc: '2.0', id: i + 1, method: 'ping' }));
+    const batchRes = await mcp.onRequestPost({
+        env,
+        request: new Request('http://localhost/api/mcp', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+            body: JSON.stringify(bigBatch),
+        }),
+    });
+    assert.strictEqual(batchRes.status, 400);
+
+    // Creating notes past the 1 MB notebook ceiling is rejected cleanly instead of breaking browser sync.
+    for (let i = 0; i < 5; i++) {
+        await call(token, 'create_note', { title: `Big ${i}`, text: 'a'.repeat(190_000) });
+    }
+    await assert.rejects(call(token, 'create_note', { title: 'Too big', text: 'a'.repeat(190_000) }), /storage limit/i);
 });

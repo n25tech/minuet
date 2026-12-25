@@ -207,8 +207,6 @@ class SettingsView {
 			el("p", {}, "Copy what you need now. For your security the token is not shown again; if you lose it, revoke it and create another."),
 			this._copyable("Token", created.token),
 			this._copyable("Server address", this.mcpUrl, "For assistants that ask for an MCP server URL and a separate bearer token."),
-			this._copyable("Address with the token included", `${this.mcpUrl}?token=${created.token}`,
-				"For clients that only accept a URL. Treat this whole address as a password."),
 			this._copyable("Claude Code", `claude mcp add --transport http minuet ${this.mcpUrl} --header "Authorization: Bearer ${created.token}"`),
 			this._copyable("Gemini CLI", `gemini mcp add --transport http minuet ${this.mcpUrl} -H "Authorization: Bearer ${created.token}"`),
 			el("button", { type: "button", class: "quiet", onclick: () => { box.hidden = true; box.replaceChildren(); } }, "Done, hide it"));

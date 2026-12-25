@@ -85,6 +85,13 @@ class PomodoroTimer {
 		this.loadState();
 		this.durationButtons.forEach(button =>
 			button.addEventListener('click', () => this.setDuration(Number(button.dataset.minutes))));
+		if (this.buttonElement && typeof this.buttonElement.addEventListener === 'function') {
+			this.buttonElement.addEventListener('click', () => this.handleToggleBtn());
+		}
+		const resetBtn = typeof document !== 'undefined' && document.getElementById ? document.getElementById('pomodoro-reset-button') : null;
+		if (resetBtn && typeof resetBtn.addEventListener === 'function') {
+			resetBtn.addEventListener('click', () => this.resetEngine());
+		}
 		this.updateUI();
 		// A session that was running when the page was closed keeps counting down.
 		if (this.status === 'running') this.runTimer();

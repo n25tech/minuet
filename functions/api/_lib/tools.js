@@ -111,7 +111,7 @@ function applyLinkedTaskArgs(ctx, draft, link, { title, priority = '', done = fa
 
     const existing = linkedEventsFor(draft.events, link.noteId, link.itemId || null);
     if (due === '') {
-        if (existing.some(ev => ev.status === 'committed')) requireManage(ctx, 'Taking a committed task off the calendar');
+        if (existing.length) requireManage(ctx, 'Deleting calendar items');
         const removeIds = new Set(existing.map(ev => ev.id));
         draft.events = draft.events.filter(ev => !removeIds.has(ev.id));
         return [];
@@ -676,11 +676,7 @@ export const TOOLS = [
             return mutate(ctx.db, ctx.userId, ctx.actor, draft => {
                 const event = draft.events.find(candidate => candidate.id === id);
                 if (!event) throw new ToolError(`There is no event with id “${id}”. Use list_schedule to find events.`);
-                const completionOnly = args.done !== undefined && type === undefined && title === undefined && description === undefined
-                    && color === undefined && priority === undefined && repeat === undefined && until === undefined && status === undefined
-                    && args.start === undefined && args.end === undefined && args.note_id === undefined && args.todo_id === undefined
-                    && args.moving === undefined && args.allowed_days === undefined && args.window_start === undefined && args.window_end === undefined;
-                if (event.status === 'committed' && !completionOnly) requireManage(ctx, 'Changing a committed task');
+                if (event.status === 'committed') requireManage(ctx, 'Changing a committed task');
                 if (status === 'committed' && event.status !== 'committed') requireManage(ctx, 'Committing a task to a fixed time');
                 const times = eventTimes(args, event);
                 let next = { ...event, ...times };
@@ -835,6 +831,9 @@ export const TOOLS = [
                     newTaskId,
                 }, args);
                 if (args.done !== undefined) {
+                    const linkedCommitted = linkedEventsFor(draft.events, note.id, id)
+                        .some(ev => ev.type === 'task' && !ev.repeat && ev.status === 'committed' && !!ev.done !== args.done);
+                    if (linkedCommitted) requireManage(ctx, 'Changing a committed task');
                     const synced = syncCompletionToEvents(draft.events, note.id, id, args.done, today);
                     draft.events = synced.events;
                     if (!args.done) {

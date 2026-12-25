@@ -49,6 +49,9 @@ const md = new MarkdownIt({
     highlight,
 });
 
+// Prevent zero-click external requests / data exfiltration via Markdown image syntax.
+md.disable('image');
+
 // The code's language as a class on <pre>, so the block can be labelled and styled.
 md.renderer.rules.fence = (tokens, index) => {
     const token = tokens[index];

@@ -10,6 +10,13 @@ const LoadMainPage = () => {
 
 LoadMainPage();
 
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+    window.addEventListener("load", () => {
+        navigator.serviceWorker.register("/sw.js")
+            .catch(err => console.error("Service Worker registration failed:", err));
+    });
+}
+
 /* Small DOM builder: el("button", { class: "x", onclick: fn }, "Label", childNode). */
 function el(tag, props = {}, ...children) {
     const node = document.createElement(tag);

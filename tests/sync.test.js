@@ -327,6 +327,24 @@ test('Sign out with unsynced edits asks first, then deletes only that user\'s co
     assert.strictEqual(storage.has('auth_user'), false);
 });
 
+test('Offline sign-out persists pending revocation so reload does not silently sign back in', async () => {
+    const user = { userId: 'user-1', email: 'me@example.com' };
+    const storage = new Map([['auth_user', JSON.stringify(user)]]);
+    // Sign out while offline: DELETE fails, so auth_pending_signout is recorded.
+    const offline = loadSignin({ storage, user, session: 'offline', answer: true });
+    await offline.auth.ready;
+    await offline.signOut();
+    assert.strictEqual(offline.auth.user, null);
+    assert.strictEqual(storage.get('auth_pending_signout'), '1');
+
+    // Reload when back online: checkSession() issues DELETE first and stays signed out.
+    const online = loadSignin({ storage, user, session: user });
+    await online.auth.ready;
+    assert.strictEqual(online.auth.user, null);
+    assert.deepStrictEqual(online.requests, ['DELETE']);
+    assert.strictEqual(storage.has('auth_pending_signout'), false);
+});
+
 test('A session check that fails (offline or a server error) keeps the last known account signed in', async () => {
     const user = { userId: 'user-1', email: 'me@example.com', name: 'Me' };
     const storage = new Map();

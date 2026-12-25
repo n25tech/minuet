@@ -19,21 +19,21 @@
   <!-- Not deferred: sets the theme before the page is drawn. -->
   <script src="js/theme.js?v=2"></script>
   <script src="js/config.js?v=2" defer></script>
-  <script src="js/app.js?v=12" defer></script>
+  <script src="js/app.js?v=13" defer></script>
   <script src="js/update.js?v=1" defer></script>
-  <script src="js/pomodoro.js?v=4" defer></script>
+  <script src="js/pomodoro.js?v=5" defer></script>
   <script src="js/ambient.js?v=1" defer></script>
-  <script src="js/signin.js?v=8" defer></script>
+  <script src="js/signin.js?v=9" defer></script>
   <script src="js/sync.js?v=7" defer></script>
   <script src="js/calendar-core.js?v=4" defer></script>
   <script src="js/tasks-core.js?v=7" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
   <script src="js/notebook.js?v=21" defer></script>
-  <script src="js/todolist.js?v=10" defer></script>
+  <script src="js/todolist.js?v=11" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=10" defer></script>
-  <script src="js/settings.js?v=4" defer></script>
+  <script src="js/settings.js?v=5" defer></script>
   <link rel="stylesheet" href="assets/css/styles.css?v=12">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
@@ -41,15 +41,6 @@
   <link rel="stylesheet" href="assets/css/notebook.css?v=21">
   <link rel="stylesheet" href="assets/css/calendar.css?v=12">
   <link rel="stylesheet" href="assets/css/settings.css?v=5">
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js')
-          .then(reg => console.log('Service Worker registered successfully:', reg.scope))
-          .catch(err => console.error('Service Worker registration failed:', err));
-      });
-    }
-  </script>
   <script src="https://accounts.google.com/gsi/client" async defer></script>
 </head>
 
@@ -79,7 +70,7 @@
           <span id="shortcut-mode-label">Vim</span>
         </button>
         <div id="navbar-signin" class="navbar-signin">
-          <button id="signin-toggle" class="signin-toggle" onclick="toggleSigninMenu()">Sign In ▾</button>
+          <button id="signin-toggle" type="button" class="signin-toggle">Sign In ▾</button>
           <div id="signin-menu" class="signin-menu" hidden>
             <div id="signin-methods" class="signin-methods">
               <div id="google-signin-button" class="signin-method"></div>
@@ -90,15 +81,16 @@
               <strong id="account-name" class="account-name"></strong>
               <span id="account-email" class="account-email"></span>
               <span id="account-sync-status" class="account-caption">To-dos, notes and calendar sync across your devices.</span>
-              <button id="sync-now-button" class="quiet" type="button" onclick="syncNow()" hidden>Sync now</button>
-              <button class="signout-button" onclick="signOut()">Sign out</button>
+              <button id="sync-now-button" class="quiet" type="button" hidden>Sync now</button>
+              <button id="signout-button" type="button" class="signout-button">Sign out</button>
+              <button id="signout-all-button" type="button" class="quiet">Sign out all devices</button>
             </div>
           </div>
         </div>
       </nav>
       <div id="sync-banner" class="sync-banner" role="status" aria-live="polite" hidden>
         <span id="sync-banner-text"></span>
-        <button type="button" onclick="syncNow()">Sync now</button>
+        <button id="sync-banner-button" type="button">Sync now</button>
       </div>
       <main class="views">
         <!-- POMODORO -->
@@ -129,7 +121,7 @@
               </div>
               <button type="submit" class="primary">Add</button>
             </form>
-            <button type="button" class="quiet" onclick="todoList.clearCompleted()">Clear completed</button>
+            <button id="todo-clear-completed" type="button" class="quiet">Clear completed</button>
           </div>
           <div class="center-top-column">
             <div class="pomodoro-card panel">
@@ -148,8 +140,8 @@
                 </div>
               </div>
               <p id="pomodoro-timer-display">25:00</p>
-              <button id="pomodoro-toggle-button" class="primary" onclick="pomodoroTimer.handleToggleBtn()">Start</button>
-              <button onclick="pomodoroTimer.resetEngine()">Reset</button>
+              <button id="pomodoro-toggle-button" type="button" class="primary">Start</button>
+              <button id="pomodoro-reset-button" type="button">Reset</button>
             </div>
             <div id="ambient-card" class="ambient-card panel"></div>
           </div>

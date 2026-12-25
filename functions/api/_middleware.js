@@ -35,6 +35,8 @@ async function corsMiddleware(context) {
     const response = await next();
     const newResponse = new Response(response.body, response);
     for (const [key, value] of Object.entries(OAUTH_CORS_HEADERS)) newResponse.headers.set(key, value);
+    newResponse.headers.set("X-Content-Type-Options", "nosniff");
+    if (!newResponse.headers.has("Cache-Control")) newResponse.headers.set("Cache-Control", "no-store");
     return newResponse;
   }
 
@@ -63,11 +65,15 @@ async function corsMiddleware(context) {
   // Execute the target function (e.g., onRequestGet)
   const response = await next();
 
-  // Attach CORS headers to the resulting response
+  // Attach CORS and security headers to the resulting response
   const newResponse = new Response(response.body, response);
   Object.keys(corsHeaders).forEach(key => {
     newResponse.headers.set(key, corsHeaders[key]);
   });
+  newResponse.headers.set("X-Content-Type-Options", "nosniff");
+  if (!newResponse.headers.has("Cache-Control")) {
+    newResponse.headers.set("Cache-Control", "no-store");
+  }
 
   return newResponse;
 }
