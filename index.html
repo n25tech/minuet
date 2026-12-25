@@ -19,28 +19,28 @@
   <!-- Not deferred: sets the theme before the page is drawn. -->
   <script src="js/theme.js?v=2"></script>
   <script src="js/config.js?v=2" defer></script>
-  <script src="js/app.js?v=10" defer></script>
+  <script src="js/app.js?v=11" defer></script>
   <script src="js/update.js?v=1" defer></script>
   <script src="js/pomodoro.js?v=4" defer></script>
   <script src="js/ambient.js?v=1" defer></script>
-  <script src="js/signin.js?v=7" defer></script>
-  <script src="js/sync.js?v=6" defer></script>
+  <script src="js/signin.js?v=8" defer></script>
+  <script src="js/sync.js?v=7" defer></script>
   <script src="js/calendar-core.js?v=4" defer></script>
   <script src="js/tasks-core.js?v=7" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
-  <script src="js/notebook.js?v=18" defer></script>
+  <script src="js/notebook.js?v=19" defer></script>
   <script src="js/todolist.js?v=10" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=10" defer></script>
   <script src="js/settings.js?v=4" defer></script>
-  <link rel="stylesheet" href="assets/css/styles.css?v=10">
+  <link rel="stylesheet" href="assets/css/styles.css?v=11">
   <link rel="stylesheet" href="assets/css/light_theme.css?v=9">
   <link rel="stylesheet" href="assets/css/dark_theme.css?v=8">
   <link rel="stylesheet" href="assets/css/main_page.css?v=16">
-  <link rel="stylesheet" href="assets/css/notebook.css?v=19">
+  <link rel="stylesheet" href="assets/css/notebook.css?v=20">
   <link rel="stylesheet" href="assets/css/calendar.css?v=12">
-  <link rel="stylesheet" href="assets/css/settings.css?v=4">
+  <link rel="stylesheet" href="assets/css/settings.css?v=5">
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
@@ -159,19 +159,20 @@
         <!-- NOTES -->
         <section class="view view-notes" data-view="notes" hidden>
           <div class="notes-toolbar">
-            <label class="notes-search-wrap">
+            <label class="notes-search-wrap" title="Search notes (/)">
               <span id="notes-search-icon" class="notes-search-icon" aria-hidden="true"></span>
               <input type="search" id="notes-search" placeholder="Search notes" aria-label="Search notes">
             </label>
             <div id="notes-view" class="segmented notes-view-toggle" role="group" aria-label="Notes view">
-              <button type="button" data-notes-view="active" aria-pressed="true">Notes</button>
-              <button type="button" data-notes-view="archived" aria-pressed="false">Archive</button>
+              <button type="button" data-notes-view="active" aria-pressed="true" title="Active notes (A)">Notes</button>
+              <button type="button" data-notes-view="archived" aria-pressed="false" title="Archived notes (A)">Archive</button>
             </div>
+            <button type="button" id="notes-sync-status" class="sync-pill" aria-live="polite"></button>
           </div>
           <div class="note-composer">
-            <button type="button" id="notes-new-text" class="note-composer-text">Take a note...</button>
-            <button type="button" id="notes-new-list" class="icon-button" title="New checklist" aria-label="New checklist"></button>
-            <button type="button" id="notes-new-markdown" class="icon-button" title="New Markdown note" aria-label="New Markdown note"></button>
+            <button type="button" id="notes-new-text" class="note-composer-text" title="New plain note (C)">Take a note...</button>
+            <button type="button" id="notes-new-list" class="icon-button" title="New checklist (L)" aria-label="New checklist"></button>
+            <button type="button" id="notes-new-markdown" class="icon-button" title="New Markdown note (M)" aria-label="New Markdown note"></button>
           </div>
           <div id="notes-labels" class="chip-row" aria-label="Filter by label"></div>
           <div id="notes-grid" class="notes-sections"></div>
@@ -295,12 +296,24 @@
               <li>For non-repeating tasks linked to a checklist item, ticking off the task on the Calendar or the item in Notes/Pomodoro stays in sync both ways.</li>
             </ul>
           </div>
+
+          <div class="panel help-card desktop-only">
+            <h3>Keyboard shortcuts (desktop)</h3>
+            <p>Available on desktop browsers. Press <kbd>?</kbd> anywhere (outside a text box) to open the quick shortcut reference, or <kbd>Alt+O</kbd> to jump straight to any note.</p>
+            <ul class="help-list">
+              <li><strong>Switch views:</strong> <kbd>1</kbd> Pomodoro · <kbd>2</kbd> Notes · <kbd>3</kbd> Calendar · <kbd>4</kbd> Settings · <kbd>5</kbd> Help</li>
+              <li><strong>Notes list:</strong> <kbd>C</kbd> new note · <kbd>L</kbd> new checklist · <kbd>M</kbd> new Markdown note · <kbd>/</kbd> search · <kbd>A</kbd> Notes/Archive · <kbd>[</kbd> / <kbd>]</kbd> switch label filter · <kbd>0</kbd> all labels · <kbd>J</kbd>/<kbd>K</kbd> or arrows select card · <kbd>Enter</kbd>/<kbd>E</kbd> open · <kbd>P</kbd> pin · <kbd>Shift+A</kbd> archive · <kbd>Shift+L</kbd> labels · <kbd>Shift+C</kbd> colour · <kbd>Shift+P</kbd> priority</li>
+              <li><strong>Inside note editor:</strong> <kbd>Ctrl+S</kbd> sync now · <kbd>Ctrl+Enter</kbd> / <kbd>Esc</kbd> save &amp; close · <kbd>Alt+[</kbd> / <kbd>Alt+]</kbd> previous / next note · <kbd>Alt+O</kbd> quick switch note · <kbd>Alt+N</kbd> new note · <kbd>Alt+L</kbd> labels · <kbd>Alt+C</kbd> colour · <kbd>Alt+P</kbd> pin · <kbd>Alt+Shift+P</kbd> priority · <kbd>Alt+A</kbd> archive · <kbd>Alt+D</kbd> add to calendar · <kbd>Alt+T</kbd> title · <kbd>Alt+B</kbd> body · <kbd>Alt+V</kbd> preview · <kbd>Alt+S</kbd> side by side</li>
+              <li><strong>Markdown &amp; checklists:</strong> <kbd>Ctrl+B</kbd> bold · <kbd>Ctrl+I</kbd> italic · <kbd>Ctrl+K</kbd> link · <kbd>Ctrl+Shift+X</kbd> strikethrough · <kbd>Alt+↑</kbd>/<kbd>↓</kbd> reorder checklist item · <kbd>Alt+Home</kbd> move item to top</li>
+            </ul>
+          </div>
         </section>
       </main>
       <footer class="app-footer">
         <a href="https://n25tech.com" target="_blank" rel="noopener">Built by n25tech</a>
         · <a href="/privacy">Privacy</a>
         · <a href="/terms">Terms</a>
+        <span class="desktop-only">· <button type="button" id="shortcuts-help-trigger" class="footer-link" title="Keyboard shortcuts (?)">Shortcuts (?)</button></span>
       </footer>
 
       <dialog id="note-dialog" class="dialog note-dialog">
@@ -308,13 +321,13 @@
           <div class="note-head">
             <input type="text" id="note-title" placeholder="Title" aria-label="Title">
             <button type="button" id="note-pin" class="icon-button note-pin-toggle" aria-label="Pin note"></button>
-            <button type="submit" class="primary note-done" title="Save and close (Esc)">Done</button>
+            <button type="submit" class="primary note-done" title="Save and close (Esc / Ctrl+Enter)">Done</button>
           </div>
           <div id="note-format" class="note-format" role="toolbar" aria-label="Formatting">
             <span id="note-format-tools" class="note-format-tools">
               <button type="button" data-format="bold" title="Bold (Ctrl+B)" aria-label="Bold"><b>B</b></button>
               <button type="button" data-format="italic" title="Italic (Ctrl+I)" aria-label="Italic"><i>I</i></button>
-              <button type="button" data-format="strike" title="Strikethrough" aria-label="Strikethrough"><s>S</s></button>
+              <button type="button" data-format="strike" title="Strikethrough (Ctrl+Shift+X)" aria-label="Strikethrough"><s>S</s></button>
               <button type="button" data-format="heading" title="Heading" aria-label="Heading">H</button>
               <button type="button" data-format="bullet" title="Bulleted list" aria-label="Bulleted list">•</button>
               <button type="button" data-format="number" title="Numbered list" aria-label="Numbered list">1.</button>
@@ -323,8 +336,8 @@
               <button type="button" data-format="code" title="Code" aria-label="Code">&lt;/&gt;</button>
               <button type="button" data-format="link" title="Link (Ctrl+K)" aria-label="Link">🔗</button>
             </span>
-            <button type="button" id="note-split-toggle" class="note-preview-toggle" aria-pressed="true" title="Show the formatted note next to what you type">Side by side</button>
-            <button type="button" id="note-preview-toggle" class="note-preview-toggle" aria-pressed="false">Preview</button>
+            <button type="button" id="note-split-toggle" class="note-preview-toggle" aria-pressed="true" title="Show the formatted note next to what you type (Alt+S)">Side by side</button>
+            <button type="button" id="note-preview-toggle" class="note-preview-toggle" aria-pressed="false" title="Toggle preview (Alt+V)">Preview</button>
           </div>
           <div id="note-body" class="note-body">
             <textarea id="note-text" rows="1" placeholder="Take a note..." aria-label="Note"></textarea>
@@ -345,11 +358,11 @@
               </div>
             </div>
             <div class="note-bar">
-              <button type="button" id="note-color-button" class="icon-button" title="Colour" aria-label="Colour"></button>
-              <button type="button" id="note-priority-button" class="icon-button" title="Priority" aria-label="Priority"></button>
-              <button type="button" id="note-label-button" class="icon-button" title="Labels" aria-label="Labels"></button>
-              <button type="button" id="note-calendar-button" class="icon-button" title="Add to calendar" aria-label="Add to calendar"></button>
-              <button type="button" id="note-archive-button" class="icon-button" title="Archive note" aria-label="Archive note"></button>
+              <button type="button" id="note-color-button" class="icon-button" title="Colour (Alt+C)" aria-label="Colour"></button>
+              <button type="button" id="note-priority-button" class="icon-button" title="Priority (Alt+Shift+P)" aria-label="Priority"></button>
+              <button type="button" id="note-label-button" class="icon-button" title="Labels (Alt+L)" aria-label="Labels"></button>
+              <button type="button" id="note-calendar-button" class="icon-button" title="Add to calendar (Alt+D)" aria-label="Add to calendar"></button>
+              <button type="button" id="note-archive-button" class="icon-button" title="Archive note (Alt+A)" aria-label="Archive note"></button>
               <div class="menu-wrap">
                 <button type="button" id="note-settings" class="icon-button" title="Note options" aria-label="Note options" aria-haspopup="menu" aria-expanded="false"></button>
                 <div id="note-menu" class="menu" role="menu" hidden>
@@ -360,7 +373,10 @@
                   <button type="button" role="menuitem" id="note-delete" class="danger">Delete note</button>
                 </div>
               </div>
-              <span id="note-edited" class="note-edited" aria-live="polite"></span>
+              <div class="note-meta">
+                <span id="note-edited" class="note-edited" aria-live="polite"></span>
+                <button type="button" id="note-sync-status" class="sync-pill note-sync-pill" aria-live="polite"></button>
+              </div>
             </div>
           </div>
         </form>
@@ -459,6 +475,76 @@
             <button type="submit" class="primary">Save</button>
           </div>
         </form>
+      </dialog>
+
+      <dialog id="note-switcher-dialog" class="dialog switcher-dialog" aria-label="Switch note">
+        <div class="switcher-box">
+          <div class="switcher-head">
+            <input type="search" id="note-switcher-input" placeholder="Switch to note… (type title, text, or label)" aria-label="Filter notes to switch to" autocomplete="off">
+          </div>
+          <div id="note-switcher-list" class="switcher-list" role="listbox" aria-label="Matching notes"></div>
+          <div class="switcher-hint">
+            <span><kbd>↑</kbd> <kbd>↓</kbd> select</span>
+            <span><kbd>Enter</kbd> open</span>
+            <span><kbd>Esc</kbd> close</span>
+          </div>
+        </div>
+      </dialog>
+
+      <dialog id="shortcuts-dialog" class="dialog shortcuts-dialog" aria-labelledby="shortcuts-dialog-title">
+        <div class="shortcuts-box">
+          <div class="shortcuts-head">
+            <h3 id="shortcuts-dialog-title">Keyboard shortcuts</h3>
+            <button type="button" id="shortcuts-dialog-close" class="icon-button" aria-label="Close">×</button>
+          </div>
+          <div class="shortcuts-grid">
+            <section class="shortcuts-group">
+              <h4>Switch views</h4>
+              <dl class="shortcuts-list">
+                <div><dt><kbd>1</kbd> – <kbd>5</kbd></dt><dd>Pomodoro, Notes, Calendar, Settings, Help</dd></div>
+                <div><dt><kbd>Alt+O</kbd></dt><dd>Quick switch to any note</dd></div>
+                <div><dt><kbd>?</kbd></dt><dd>Open or close this reference</dd></div>
+              </dl>
+            </section>
+            <section class="shortcuts-group">
+              <h4>Notes page</h4>
+              <dl class="shortcuts-list">
+                <div><dt><kbd>C</kbd> / <kbd>L</kbd> / <kbd>M</kbd></dt><dd>New plain note / checklist / Markdown note</dd></div>
+                <div><dt><kbd>/</kbd></dt><dd>Search notes (<kbd>Enter</kbd> opens first match)</dd></div>
+                <div><dt><kbd>A</kbd></dt><dd>Toggle Notes / Archive view</dd></div>
+                <div><dt><kbd>[</kbd> / <kbd>]</kbd> / <kbd>0</kbd></dt><dd>Previous / next label filter / All labels</dd></div>
+                <div><dt><kbd>J</kbd> / <kbd>K</kbd> or Arrows</dt><dd>Move between note cards</dd></div>
+                <div><dt><kbd>Enter</kbd> / <kbd>E</kbd></dt><dd>Open selected note</dd></div>
+                <div><dt><kbd>P</kbd> / <kbd>Shift+A</kbd></dt><dd>Pin or archive selected note</dd></div>
+                <div><dt><kbd>Shift+L</kbd> / <kbd>C</kbd> / <kbd>P</kbd></dt><dd>Open selected note to Labels, Colour, or Priority</dd></div>
+              </dl>
+            </section>
+            <section class="shortcuts-group">
+              <h4>Inside note editor</h4>
+              <dl class="shortcuts-list">
+                <div><dt><kbd>Ctrl+S</kbd></dt><dd>Save &amp; sync to cloud now</dd></div>
+                <div><dt><kbd>Ctrl+Enter</kbd> / <kbd>Esc</kbd></dt><dd>Save &amp; close (or close open panel)</dd></div>
+                <div><dt><kbd>Alt+[</kbd> / <kbd>Alt+]</kbd></dt><dd>Previous / next note</dd></div>
+                <div><dt><kbd>Alt+N</kbd></dt><dd>Save &amp; create new note</dd></div>
+                <div><dt><kbd>Alt+L</kbd></dt><dd>Add or edit labels (<kbd>Tab</kbd> autocompletes)</dd></div>
+                <div><dt><kbd>Alt+C</kbd> / <kbd>Alt+Shift+P</kbd></dt><dd>Colour / Priority picker</dd></div>
+                <div><dt><kbd>Alt+P</kbd> / <kbd>Alt+A</kbd></dt><dd>Pin / Archive note</dd></div>
+                <div><dt><kbd>Alt+D</kbd></dt><dd>Add note to calendar</dd></div>
+                <div><dt><kbd>Alt+T</kbd> / <kbd>Alt+B</kbd></dt><dd>Focus Title / Body</dd></div>
+                <div><dt><kbd>Alt+V</kbd> / <kbd>Alt+S</kbd></dt><dd>Markdown Preview / Side by side</dd></div>
+              </dl>
+            </section>
+            <section class="shortcuts-group">
+              <h4>Markdown &amp; checklists</h4>
+              <dl class="shortcuts-list">
+                <div><dt><kbd>Ctrl+B</kbd> / <kbd>Ctrl+I</kbd></dt><dd>Bold / Italic</dd></div>
+                <div><dt><kbd>Ctrl+K</kbd> / <kbd>Ctrl+Shift+X</kbd></dt><dd>Link / Strikethrough</dd></div>
+                <div><dt><kbd>Alt+↑</kbd> / <kbd>Alt+↓</kbd></dt><dd>Reorder checklist item</dd></div>
+                <div><dt><kbd>Alt+Home</kbd></dt><dd>Move checklist item to top</dd></div>
+              </dl>
+            </section>
+          </div>
+        </div>
       </dialog>
     </div>
   </template>

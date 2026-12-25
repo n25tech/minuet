@@ -73,3 +73,84 @@ function showView() {
 
 window.addEventListener("hashchange", showView);
 showView();
+
+/* Keyboard shortcuts are desktop-only (disabled on Android and touch-only devices). */
+function isDesktopShortcutsEnabled() {
+    if (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent || "")) return false;
+    if (typeof matchMedia === "function") {
+        const touchOnly = matchMedia("(hover: none) and (pointer: coarse)");
+        if (touchOnly && touchOnly.matches) return false;
+    }
+    return true;
+}
+
+/* True when a keyboard target is a text input, editor, or select where single-key shortcuts must not fire. */
+function isEditableElement(target) {
+    if (!target || typeof target !== "object") return false;
+    if (target.isContentEditable) return true;
+    const tag = (target.tagName || "").toUpperCase();
+    if (tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (tag === "INPUT") {
+        const type = (target.type || "text").toLowerCase();
+        return !["button", "submit", "reset", "checkbox", "radio"].includes(type);
+    }
+    if (typeof target.closest === "function" && target.closest(".cm-editor")) return true;
+    return false;
+}
+
+function hasOpenDialog() {
+    return typeof document.querySelector === "function" && !!document.querySelector("dialog[open]");
+}
+
+function toggleShortcutsDialog() {
+    const dialog = document.getElementById("shortcuts-dialog");
+    if (!dialog) return;
+    if (dialog.open) dialog.close();
+    else if (isDesktopShortcutsEnabled()) dialog.showModal();
+}
+
+window.isDesktopShortcutsEnabled = isDesktopShortcutsEnabled;
+window.isEditableElement = isEditableElement;
+window.toggleShortcutsDialog = toggleShortcutsDialog;
+
+(() => {
+    const syncShortcutPlatformAttr = () => {
+        if (document.documentElement && document.documentElement.dataset) {
+            document.documentElement.dataset.shortcuts = isDesktopShortcutsEnabled() ? "desktop" : "off";
+        }
+    };
+    syncShortcutPlatformAttr();
+    const trigger = document.getElementById("shortcuts-help-trigger");
+    if (trigger) trigger.addEventListener("click", () => toggleShortcutsDialog());
+    const dialog = document.getElementById("shortcuts-dialog");
+    const closeBtn = document.getElementById("shortcuts-dialog-close");
+    if (closeBtn && dialog) closeBtn.addEventListener("click", () => dialog.close());
+    if (dialog) {
+        dialog.addEventListener("click", event => {
+            if (event.target === dialog) dialog.close();
+        });
+    }
+    document.addEventListener("keydown", event => {
+        if (!isDesktopShortcutsEnabled()) return;
+        if (event.isComposing || event.defaultPrevented) return;
+        if (event.ctrlKey || event.metaKey || event.altKey) return;
+        if (event.key === "?") {
+            if (dialog && dialog.open) {
+                event.preventDefault();
+                dialog.close();
+                return;
+            }
+            if (!isEditableElement(event.target) && !hasOpenDialog()) {
+                event.preventDefault();
+                toggleShortcutsDialog();
+            }
+            return;
+        }
+        if (event.shiftKey || isEditableElement(event.target) || hasOpenDialog()) return;
+        const index = Number(event.key) - 1;
+        if (event.key >= "1" && event.key <= String(APP_VIEWS.length) && APP_VIEWS[index]) {
+            event.preventDefault();
+            location.hash = `#/${APP_VIEWS[index]}`;
+        }
+    });
+})();

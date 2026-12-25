@@ -36,6 +36,7 @@ class SyncedDoc {
 		this.remote = false;   // true while signed in (even offline, using this account's cache/unsynced)
 		this.online = null;    // null until first server response, true when reachable, false when offline/failed
 		this.userId = null;   // account the remote value belongs to
+		this.lastSyncedAt = null;   // ms timestamp when the server last confirmed this document
 		this.saving = Promise.resolve();
 		this.pending = 0;
 	}
@@ -63,8 +64,38 @@ class SyncedDoc {
 
 	_notifyStatus() {
 		if (typeof CustomEvent === "function" && typeof document !== "undefined" && typeof document.dispatchEvent === "function") {
-			document.dispatchEvent(new CustomEvent("minuet:sync", { detail: { localKey: this.localKey, status: this.status } }));
+			document.dispatchEvent(new CustomEvent("minuet:sync", {
+				detail: { localKey: this.localKey, status: this.status, lastSyncedAt: this.lastSyncedAt },
+			}));
 		}
+	}
+
+	get syncedAtKey() {
+		return `${this.localKey}:synced:${this.userId}`;
+	}
+
+	_loadSyncedAt() {
+		if (!this.userId) return null;
+		try {
+			const raw = Number(localStorage.getItem(this.syncedAtKey));
+			return Number.isFinite(raw) && raw > 0 ? raw : null;
+		} catch {
+			return null;
+		}
+	}
+
+	_saveSyncedAt(timestamp) {
+		if (!this.userId || !timestamp) return;
+		try {
+			localStorage.setItem(this.syncedAtKey, String(timestamp));
+		} catch (error) {
+			console.error(error);
+		}
+	}
+
+	_recordSynced(timestamp = Date.now()) {
+		this.lastSyncedAt = timestamp;
+		this._saveSyncedAt(timestamp);
 	}
 
 	_loadLocal() {
@@ -148,6 +179,7 @@ class SyncedDoc {
 		const cached = this._loadCache();
 		const unsynced = this._loadUnsynced();
 		this.version = cached ? cached.version : 0;
+		this.lastSyncedAt = this._loadSyncedAt();
 		if (unsynced) {
 			this.base = this.normalize(unsynced.base);
 			this.value = this.normalize(unsynced.value);
@@ -207,6 +239,7 @@ class SyncedDoc {
 			this.remote = false;
 			this.online = null;
 			this.userId = null;
+			this.lastSyncedAt = null;
 			this.value = this._loadLocal();
 			this.base = structuredClone(this.value);
 			this.version = 0;
@@ -232,6 +265,7 @@ class SyncedDoc {
 			this.remote = false;
 			this.online = null;
 			this.userId = null;
+			this.lastSyncedAt = null;
 			this.value = this._loadLocal();
 			this.base = structuredClone(this.value);
 			this.version = 0;
@@ -252,6 +286,7 @@ class SyncedDoc {
 				this.remote = false;
 				this.online = null;
 				this.userId = null;
+				this.lastSyncedAt = null;
 				this.value = this._loadLocal();
 				this.base = structuredClone(this.value);
 				this.version = 0;
@@ -271,6 +306,7 @@ class SyncedDoc {
 			this.value = this.normalize(data[this.field] ?? this.empty());
 			this.base = structuredClone(this.value);
 			this._saveCache(this.base, this.version);
+			this._recordSynced();
 			this._applyUnsynced();
 			this._carryOverLocal();
 			this._notifyStatus();
@@ -304,6 +340,7 @@ class SyncedDoc {
 					const wasOffline = this.online !== true;
 					this.online = true;
 					this._saveCache(this.base, this.version);
+					this._recordSynced();
 					if (this.pending === 1) {
 						localStorage.removeItem(this.unsyncedKey);
 					} else {
@@ -377,10 +414,13 @@ class SyncedDoc {
 				this.value = serverValue;
 				this.base = structuredClone(this.value);
 				this._saveCache(this.base, this.version);
+				if (!hasUnsynced) this._recordSynced();
 				this._applyUnsynced();
 				if (wasOffline) this._carryOverLocal();
 				if (this.onRemoteChange) this.onRemoteChange(structuredClone(this.value));
 				if (wasOffline && this.onOnline) this.onOnline();
+			} else {
+				this._recordSynced();
 			}
 			this._notifyStatus();
 		} catch (error) {
@@ -540,5 +580,32 @@ class SyncedList {
 	_commit() {
 		this.onChange();
 		return this.doc.save(this.items);
+	}
+}
+
+/* Short readable cloud-sync time: "6:18 AM" today, "24 Dec, 6:18 AM" earlier this year. */
+function formatSyncTime(timestamp, now = Date.now()) {
+	if (!timestamp) return "";
+	const date = new Date(timestamp);
+	if (Number.isNaN(date.getTime())) return "";
+	const ref = new Date(now);
+	const sameDay = date.getFullYear() === ref.getFullYear()
+		&& date.getMonth() === ref.getMonth()
+		&& date.getDate() === ref.getDate();
+	if (sameDay) return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+	const options = { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" };
+	if (date.getFullYear() !== ref.getFullYear()) options.year = "numeric";
+	return date.toLocaleString([], options);
+}
+
+/* Exact date and time (with seconds) for hover tooltips on cloud sync indicators. */
+function formatSyncTimeFull(timestamp) {
+	if (!timestamp) return "";
+	const date = new Date(timestamp);
+	if (Number.isNaN(date.getTime())) return "";
+	try {
+		return date.toLocaleString([], { dateStyle: "medium", timeStyle: "medium" });
+	} catch {
+		return date.toLocaleString();
 	}
 }

@@ -1051,16 +1051,243 @@ button.icon-button:has(.icon) {
 
 .note-bar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 0.15rem;
   margin: 0 -0.5rem;
 }
 
-.note-edited {
+.note-meta {
   flex: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.3rem 0.65rem;
   padding: 0 0.5rem;
+  min-width: 10rem;
+}
+
+.note-edited {
   text-align: right;
   font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+/* Cloud sync status pill (in the Notes toolbar and inside the Note editor footer). */
+.sync-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.25rem 0.65rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background-color: var(--overlay-soft);
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
+.sync-pill:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.sync-pill .icon {
+  flex: none;
+}
+
+.sync-pill[data-sync="synced"] .icon {
+  color: var(--success);
+}
+
+.sync-pill[data-sync="syncing"] .icon {
+  color: var(--btn-primary-strong);
+  animation: sync-pulse 1.2s ease-in-out infinite;
+}
+
+.sync-pill[data-sync="pending"] {
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  color: var(--warning);
+}
+
+.sync-pill[data-sync="pending"] .icon {
+  color: var(--warning);
+}
+
+.sync-pill[data-sync="offline"] .icon,
+.sync-pill[data-sync="local"] .icon {
+  color: var(--text-muted);
+  opacity: 0.8;
+}
+
+.note-sync-pill {
+  padding: 0.16rem 0.52rem;
+  font-size: 0.74rem;
+}
+
+/* Quick Note Switcher (Alt+O) */
+.switcher-dialog {
+  width: min(36rem, calc(100vw - 2rem));
+  margin-top: min(12vh, 5rem);
+  overflow: hidden;
+}
+
+.switcher-box {
+  display: flex;
+  flex-direction: column;
+}
+
+.switcher-head {
+  padding: 0.75rem 0.9rem;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.switcher-head input[type="search"] {
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: none;
+  border-radius: 8px;
+  background-color: var(--bg-subtle);
+  outline: none;
+}
+
+.switcher-list {
+  display: flex;
+  flex-direction: column;
+  max-height: min(55vh, 22rem);
+  overflow-y: auto;
+  padding: 0.35rem;
+}
+
+.switcher-item {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  text-align: left;
+}
+
+.switcher-item:hover,
+.switcher-item[aria-selected="true"] {
+  background-color: var(--bg-selected);
+}
+
+.switcher-item.current .switcher-title {
+  font-weight: 600;
+}
+
+.switcher-swatch {
+  flex: none;
+  width: 0.7rem;
+  height: 0.7rem;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  background-color: var(--note-bg, var(--surface));
+}
+
+.switcher-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.switcher-meta {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.switcher-empty {
+  margin: 0;
+  padding: 1.5rem 1rem;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.switcher-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.9rem;
+  padding: 0.5rem 0.9rem;
+  border-top: 1px solid var(--border-soft);
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+/* Keyboard shortcuts reference modal (?) */
+.shortcuts-dialog {
+  width: min(48rem, calc(100vw - 2rem));
+  max-height: calc(100vh - 3rem);
+  overflow-y: auto;
+}
+
+.shortcuts-box {
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+  padding: 1.1rem 1.35rem 1.3rem;
+}
+
+.shortcuts-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.shortcuts-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+  gap: 1rem 1.5rem;
+}
+
+.shortcuts-group h4 {
+  margin: 0 0 0.45rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.shortcuts-list {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.shortcuts-list > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.25rem 0;
+  border-top: 1px solid var(--border-soft);
+  font-size: 0.86rem;
+}
+
+.shortcuts-list dt {
+  flex: none;
+  white-space: nowrap;
+}
+
+.shortcuts-list dd {
+  margin: 0;
+  text-align: right;
   color: var(--text-muted);
 }
 
