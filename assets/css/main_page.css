@@ -107,6 +107,54 @@
   align-items: center;
 }
 
+/* Desktop Vim shortcut mode toggle in the navbar */
+.shortcut-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.22rem 0.62rem;
+  border: 1px solid var(--border-soft);
+  border-radius: 999px;
+  background-color: transparent;
+  color: var(--text-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  font-weight: 600;
+  line-height: 1.25;
+  white-space: nowrap;
+}
+
+.shortcut-mode-toggle:hover {
+  background-color: var(--bg-hover);
+  color: var(--text-main);
+}
+
+.shortcut-mode-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background-color: var(--border);
+}
+
+.shortcut-mode-toggle[aria-pressed="true"] {
+  border-color: color-mix(in srgb, var(--btn-primary-strong) 55%, transparent);
+  background-color: var(--bg-selected);
+  color: var(--btn-primary-strong);
+}
+
+.shortcut-mode-toggle[aria-pressed="true"] .shortcut-mode-dot {
+  background-color: var(--btn-primary-strong);
+}
+
+.shortcut-mode-toggle[aria-pressed="true"][data-vim-mode="insert"] {
+  border-color: color-mix(in srgb, var(--warning) 55%, transparent);
+  color: var(--warning);
+}
+
+.shortcut-mode-toggle[aria-pressed="true"][data-vim-mode="insert"] .shortcut-mode-dot {
+  background-color: var(--warning);
+}
+
 .signin-toggle {
   cursor: pointer;
   padding: 0.35rem 0.75rem;
