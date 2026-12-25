@@ -29,7 +29,7 @@
   <script src="js/tasks-core.js?v=7" defer></script>
   <!-- Built by scripts/build.js from src/markdown/ (a module: deferred, and run in order with the scripts around it). -->
   <script type="module" src="js/markdown.js"></script>
-  <script src="js/notebook.js?v=20" defer></script>
+  <script src="js/notebook.js?v=21" defer></script>
   <script src="js/todolist.js?v=10" defer></script>
   <script src="js/diary.js?v=2" defer></script>
   <script src="js/calendar.js?v=10" defer></script>
@@ -309,7 +309,7 @@
             <p>Click <strong>Vim</strong> in the top bar (or press <kbd>Alt+Shift+V</kbd>) to activate shortcut mode. Press <kbd>?</kbd> anytime in Normal mode to open the shortcut reference.</p>
             <ul class="help-list">
               <li><strong>Switch views:</strong> <kbd>1</kbd>–<kbd>5</kbd> or <kbd>g p</kbd> Pomodoro · <kbd>g n</kbd> Notes · <kbd>g c</kbd> Calendar · <kbd>g s</kbd> Settings · <kbd>g h</kbd> Help · <kbd>o</kbd> quick switch note</li>
-              <li><strong>Notes list (Normal):</strong> <kbd>j</kbd>/<kbd>k</kbd>/<kbd>h</kbd>/<kbd>l</kbd> select card · <kbd>g g</kbd> / <kbd>G</kbd> first / last card · <kbd>Enter</kbd> open (Normal) · <kbd>i</kbd> open &amp; edit (Insert) · <kbd>n</kbd> new note · <kbd>N</kbd> new Markdown · <kbd>t</kbd> new checklist · <kbd>/</kbd> search · <kbd>g a</kbd> Notes/Archive · <kbd>[</kbd> / <kbd>]</kbd> / <kbd>0</kbd> label filters · <kbd>p</kbd> pin · <kbd>a</kbd> archive · <kbd>L</kbd>/<kbd>C</kbd>/<kbd>P</kbd> open to Labels/Colour/Priority · <kbd>w</kbd> sync now</li>
+              <li><strong>Notes list (Normal):</strong> <kbd>j</kbd>/<kbd>k</kbd>/<kbd>h</kbd>/<kbd>l</kbd> select card · <kbd>g g</kbd> / <kbd>G</kbd> first / last card · <kbd>Enter</kbd> open (Normal) · <kbd>i</kbd> open &amp; edit (Insert) · <kbd>n</kbd> new note · <kbd>N</kbd> new Markdown · <kbd>t</kbd> new checklist · <kbd>/</kbd> search · <kbd>f</kbd> / <kbd>g l</kbd> pick label · <kbd>[</kbd> / <kbd>]</kbd> or <kbd>g T</kbd> / <kbd>g t</kbd> prev / next label · <kbd>0</kbd> all labels · <kbd>g a</kbd> Notes/Archive · <kbd>p</kbd> pin · <kbd>a</kbd> archive · <kbd>L</kbd>/<kbd>C</kbd>/<kbd>P</kbd> open to Labels/Colour/Priority · <kbd>w</kbd> sync now</li>
               <li><strong>Inside note editor (Normal):</strong> <kbd>i</kbd> edit body · <kbd>A</kbd> append · <kbd>o</kbd> new line/item · <kbd>t</kbd> edit title · <kbd>Esc</kbd> Insert → Normal → close · <kbd>j</kbd>/<kbd>k</kbd> scroll or move checklist item · <kbd>x</kbd> toggle checklist item · <kbd>J</kbd>/<kbd>K</kbd>/<kbd>T</kbd> reorder item · <kbd>d d</kbd> delete item · <kbd>l</kbd> labels · <kbd>c</kbd> colour · <kbd>P</kbd> priority · <kbd>p</kbd> pin · <kbd>a</kbd> archive · <kbd>d</kbd> calendar · <kbd>v</kbd> preview · <kbd>s</kbd> cycle split (Left/Right · Top/Bottom · Off) · <kbd>S</kbd> swap split panes · <kbd>[</kbd> / <kbd>]</kbd> or <kbd>g T</kbd> / <kbd>g t</kbd> prev / next note · <kbd>w</kbd> sync · <kbd>q</kbd> / <kbd>Z Z</kbd> close</li>
             </ul>
           </div>
@@ -505,6 +505,20 @@
         </div>
       </dialog>
 
+      <dialog id="label-picker-dialog" class="dialog switcher-dialog" aria-label="Filter notes by label">
+        <div class="switcher-box">
+          <div class="switcher-head">
+            <input type="search" id="label-picker-input" placeholder="Filter by label… (type label name)" aria-label="Filter notes by label" autocomplete="off">
+          </div>
+          <div id="label-picker-list" class="switcher-list" role="listbox" aria-label="Labels"></div>
+          <div class="switcher-hint">
+            <span><kbd>↑</kbd> <kbd>↓</kbd> or <kbd>Ctrl+j</kbd>/<kbd>k</kbd> select</span>
+            <span><kbd>Enter</kbd> filter</span>
+            <span><kbd>Esc</kbd> close</span>
+          </div>
+        </div>
+      </dialog>
+
       <dialog id="shortcuts-dialog" class="dialog shortcuts-dialog" aria-labelledby="shortcuts-dialog-title">
         <div class="shortcuts-box">
           <div class="shortcuts-head">
@@ -518,7 +532,7 @@
               <dl class="shortcuts-list">
                 <div><dt><kbd>Alt+Shift+V</kbd></dt><dd>Toggle Vim shortcut mode on / off</dd></div>
                 <div><dt><kbd>1</kbd>–<kbd>5</kbd> / <kbd>g p</kbd> <kbd>n</kbd> <kbd>c</kbd> <kbd>s</kbd> <kbd>h</kbd></dt><dd>Switch views (Pomodoro, Notes, Calendar, Settings, Help)</dd></div>
-                <div><dt><kbd>o</kbd></dt><dd>Quick switch to any note</dd></div>
+                <div><dt><kbd>o</kbd> / <kbd>f</kbd></dt><dd>Quick switch note / Filter notes by label</dd></div>
                 <div><dt><kbd>?</kbd></dt><dd>Open or close this reference</dd></div>
               </dl>
             </section>
@@ -530,7 +544,8 @@
                 <div><dt><kbd>Enter</kbd> / <kbd>i</kbd></dt><dd>Open note (Normal) / Open &amp; edit (Insert)</dd></div>
                 <div><dt><kbd>n</kbd> / <kbd>N</kbd> / <kbd>t</kbd></dt><dd>New plain / Markdown / checklist note</dd></div>
                 <div><dt><kbd>/</kbd></dt><dd>Search notes (<kbd>Enter</kbd> opens, <kbd>Esc</kbd> exits)</dd></div>
-                <div><dt><kbd>[</kbd> / <kbd>]</kbd> / <kbd>0</kbd></dt><dd>Previous / next label filter / All labels</dd></div>
+                <div><dt><kbd>f</kbd> / <kbd>g l</kbd></dt><dd>Pick label to filter notes</dd></div>
+                <div><dt><kbd>[</kbd> / <kbd>]</kbd> or <kbd>g T</kbd> / <kbd>g t</kbd></dt><dd>Previous / next label filter (<kbd>0</kbd> all)</dd></div>
                 <div><dt><kbd>g a</kbd></dt><dd>Toggle Notes / Archive view</dd></div>
                 <div><dt><kbd>p</kbd> / <kbd>a</kbd></dt><dd>Pin / Archive selected note</dd></div>
                 <div><dt><kbd>L</kbd> / <kbd>C</kbd> / <kbd>P</kbd></dt><dd>Open selected note to Labels / Colour / Priority</dd></div>

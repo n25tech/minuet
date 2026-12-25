@@ -166,6 +166,7 @@ function setupNotebookEnv({
         'note-delete', 'note-edited', 'note-sync-status', 'note-sync-now', 'note-vim-mode',
         'note-format', 'note-format-tools', 'note-preview-toggle', 'note-split-toggle', 'note-split-stack-toggle', 'note-split-swap',
         'note-switcher-dialog', 'note-switcher-input', 'note-switcher-list',
+        'label-picker-dialog', 'label-picker-input', 'label-picker-list',
     ];
     const docListeners = {};
     const windowListeners = {};
@@ -188,7 +189,7 @@ function setupNotebookEnv({
         querySelector(sel) {
             if (sel === '.note-composer') return composer;
             if (sel === 'dialog[open]') {
-                return ['note-dialog', 'note-switcher-dialog'].map(id => elements[id]).find(d => d.open) || null;
+                return ['note-dialog', 'note-switcher-dialog', 'label-picker-dialog'].map(id => elements[id]).find(d => d.open) || null;
             }
             return null;
         },
@@ -206,7 +207,7 @@ function setupNotebookEnv({
 
     const elements = Object.fromEntries(ids.map(id => {
         const tag = id.includes('dialog') ? 'dialog'
-            : (id === 'notes-search' || id === 'note-title' || id === 'note-labels' || id === 'note-switcher-input') ? 'input'
+            : (id === 'notes-search' || id === 'note-title' || id === 'note-labels' || id === 'note-switcher-input' || id === 'label-picker-input') ? 'input'
             : id === 'note-text' ? 'textarea'
             : 'div';
         const el = makeNode(tag);
@@ -860,4 +861,61 @@ test('Markdown editor supports Left/Right, Top/Bottom, and Swap split layouts ac
     assert.strictEqual(narrowEnv.elements['note-body'].dataset.split, 'tb');
     assert.strictEqual(narrowEnv.elements['note-preview'].hidden, false);
     assert.strictEqual(narrowEnv.elements['note-split-swap'].hidden, false);
+});
+
+test('Vim mode switches labels via fuzzy Label Picker (f / g l), gt / gT, [ / ], and chip h/l navigation', async () => {
+    const notes = [
+        { id: 'pomodoro-todo', type: 'list', title: 'To-do list', labels: ['pomodoro'], items: [], pinned: false, updatedAt: 1 },
+        { id: 'pomodoro-diary', type: 'text', title: 'Distraction diary', labels: ['pomodoro'], text: '', pinned: false, updatedAt: 1 },
+        { id: 'n1', type: 'plain', title: 'Work Plan', text: 'Q1', labels: ['work'], pinned: false, updatedAt: 30 },
+        { id: 'n2', type: 'plain', title: 'Idea One', text: 'App', labels: ['ideas'], pinned: false, updatedAt: 20 },
+    ];
+    const env = setupNotebookEnv({ initialNotes: notes, vimActive: true });
+    await env.notebook.store.doc.load();
+
+    // Pressing "f" from Pomodoro view opens the Label Picker; choosing "work" jumps to Notes filtered to "work" and focuses first card.
+    env.setHash('#/pomodoro');
+    env.fireDocKey('f');
+    assert.strictEqual(env.elements['label-picker-dialog'].open, true);
+    assert.strictEqual(env.doc.activeElement, env.elements['label-picker-input']);
+    assert.deepStrictEqual(plain(env.notebook._labelPickerItems.map(i => i.name)), ['All labels', 'ideas', 'pomodoro', 'work']);
+
+    env.elements['label-picker-input'].value = 'wo';
+    env.elements['label-picker-input'].dispatch('input');
+    assert.deepStrictEqual(plain(env.notebook._labelPickerItems.map(i => i.name)), ['work']);
+    env.elements['label-picker-input'].dispatch('keydown', { key: 'Enter', preventDefault() {} });
+
+    assert.strictEqual(env.elements['label-picker-dialog'].open, false);
+    assert.strictEqual(env.getHash(), '#/notes');
+    assert.strictEqual(env.notebook.label, 'work');
+    assert.deepStrictEqual(plain(env.notebook.visibleNotes().map(n => n.id)), ['n1']);
+    assert.strictEqual(env.doc.activeElement.dataset.noteId, 'n1');
+
+    // "g t" / "g T" cycle labels while keeping card focus.
+    env.fireDocKey('g');
+    env.fireDocKey('T', { shiftKey: true });
+    assert.strictEqual(env.notebook.label, 'pomodoro');
+    assert.strictEqual(env.doc.activeElement.dataset.noteId, 'pomodoro-todo');
+
+    env.fireDocKey('g');
+    env.fireDocKey('t');
+    assert.strictEqual(env.notebook.label, 'work');
+    assert.strictEqual(env.doc.activeElement.dataset.noteId, 'n1');
+
+    // "g l" opens Label Picker and picking "All labels" clears the filter.
+    env.fireDocKey('g');
+    env.fireDocKey('l');
+    assert.strictEqual(env.elements['label-picker-dialog'].open, true);
+    env.elements['label-picker-input'].dispatch('keydown', { key: 'Enter', preventDefault() {} });
+    assert.strictEqual(env.notebook.label, null);
+
+    // Focusing a label chip lets h/l move between label chips and j drop down to the first note card.
+    const chips = env.elements['notes-labels'].children;
+    chips[0].focus();
+    env.fireDocKey('l');
+    assert.strictEqual(env.doc.activeElement, chips[1]);
+    env.fireDocKey('h');
+    assert.strictEqual(env.doc.activeElement, chips[0]);
+    env.fireDocKey('j');
+    assert.strictEqual(env.doc.activeElement.dataset.noteId, 'n1');
 });

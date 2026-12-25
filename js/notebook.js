@@ -274,6 +274,9 @@ class Notebook {
 		this.switcherDialog = document.getElementById("note-switcher-dialog");
 		this.switcherInput = document.getElementById("note-switcher-input");
 		this.switcherList = document.getElementById("note-switcher-list");
+		this.labelPickerDialog = document.getElementById("label-picker-dialog");
+		this.labelPickerInput = document.getElementById("label-picker-input");
+		this.labelPickerList = document.getElementById("label-picker-list");
 		this.archived = false;   // false for active notes, true for archived notes
 		this.label = null;   // label filter, or null for every label
 		this.draft = null;   // the note open in the editor
@@ -282,6 +285,8 @@ class Notebook {
 		this._labelMenu = null;
 		this._switcherItems = [];
 		this._switcherIndex = 0;
+		this._labelPickerItems = [];
+		this._labelPickerIndex = 0;
 		this._syncingNow = false;
 		this.vimMode = "normal";   // "normal" | "insert" when Vim shortcut mode is active inside a note
 		this._vimChord = "";
@@ -352,6 +357,7 @@ class Notebook {
 		document.getElementById("notes-new-markdown").addEventListener("click", () => this.create("markdown"));
 		this._bindEditor();
 		this._bindSwitcher();
+		this._bindLabelPicker();
 		this._bindShortcuts();
 		// Code colouring arrives after the first draw; show it once it has.
 		document.addEventListener("minuet:markdown-ready", () => {
@@ -2547,6 +2553,16 @@ class Notebook {
 		this._focusCardAt(nextIndex);
 	}
 
+	_selectLabelFilter(label, { focusCard = false } = {}) {
+		this.label = label;
+		this.render();
+		const activeChip = this.labelRow?.querySelector?.('[aria-pressed="true"]');
+		if (activeChip && typeof activeChip.scrollIntoView === "function") {
+			activeChip.scrollIntoView({ block: "nearest", inline: "nearest" });
+		}
+		if (focusCard && this._cardElements().length) this._focusCardAt(0);
+	}
+
 	_cycleLabel(delta) {
 		const labels = this.labelsOf(this.scopedNotes());
 		if (!labels.length) return;
@@ -2555,8 +2571,15 @@ class Notebook {
 			? 0
 			: options.findIndex(item => item && item.toLowerCase() === this.label.toLowerCase());
 		const next = options[((index === -1 ? 0 : index) + delta + options.length) % options.length];
-		this.label = next;
-		this.render();
+		const hadCardFocus = !!this._focusedCardNoteId();
+		this._selectLabelFilter(next, { focusCard: hadCardFocus });
+	}
+
+	_focusedLabelChip() {
+		const active = typeof document !== "undefined" ? document.activeElement : null;
+		if (!active || !this.labelRow) return null;
+		const chips = [...(this.labelRow.children || [])];
+		return chips.includes(active) ? { chips, index: chips.indexOf(active) } : null;
 	}
 
 	_bindShortcuts() {
@@ -2569,7 +2592,9 @@ class Notebook {
 			this._clearVimChord();
 			return;
 		}
-		if (this.draft || (this.dialog && this.dialog.open) || (this.switcherDialog && this.switcherDialog.open)) return;
+		if (this.draft || (this.dialog && this.dialog.open)
+			|| (this.switcherDialog && this.switcherDialog.open)
+			|| (this.labelPickerDialog && this.labelPickerDialog.open)) return;
 		if (typeof document.querySelector === "function" && document.querySelector("dialog[open]")) return;
 		if (event.ctrlKey || event.metaKey || event.altKey) {
 			this._clearVimChord();
@@ -2582,11 +2607,18 @@ class Notebook {
 
 		const key = event.key || "";
 
-		// Quick Note Switcher works from any view in Normal mode.
-		if (key === "o" && !this._vimChord) {
-			event.preventDefault();
-			this.openSwitcher();
-			return;
+		// Quick Note Switcher (o) and Label Filter Picker (f) work from any view in Normal mode.
+		if (!this._vimChord) {
+			if (key === "o") {
+				event.preventDefault();
+				this.openSwitcher();
+				return;
+			}
+			if (key === "f") {
+				event.preventDefault();
+				this.openLabelPicker();
+				return;
+			}
 		}
 
 		// Notes-page Vim commands.
@@ -2607,7 +2639,43 @@ class Notebook {
 				this.setView(!this.archived);
 				return;
 			}
+			if (key === "l") {
+				event.preventDefault();
+				this.openLabelPicker();
+				return;
+			}
+			if (key === "t") {
+				event.preventDefault();
+				this._cycleLabel(1);
+				return;
+			}
+			if (key === "T") {
+				event.preventDefault();
+				this._cycleLabel(-1);
+				return;
+			}
 			return;
+		}
+
+		const focusedChip = this._focusedLabelChip();
+		if (focusedChip) {
+			if (key === "l" || key === "ArrowRight") {
+				event.preventDefault();
+				const next = focusedChip.chips[(focusedChip.index + 1) % focusedChip.chips.length];
+				if (next && typeof next.focus === "function") next.focus();
+				return;
+			}
+			if (key === "h" || key === "ArrowLeft") {
+				event.preventDefault();
+				const prev = focusedChip.chips[(focusedChip.index - 1 + focusedChip.chips.length) % focusedChip.chips.length];
+				if (prev && typeof prev.focus === "function") prev.focus();
+				return;
+			}
+			if (key === "j" || key === "ArrowDown") {
+				event.preventDefault();
+				this._focusCardAt(0);
+				return;
+			}
 		}
 
 		const focusedId = this._focusedCardNoteId();
@@ -2641,8 +2709,7 @@ class Notebook {
 		} else if (key === "0") {
 			if (this.label !== null) {
 				event.preventDefault();
-				this.label = null;
-				this.render();
+				this._selectLabelFilter(null, { focusCard: !!focusedId });
 			}
 		} else if (key === "w") {
 			event.preventDefault();
@@ -2682,6 +2749,116 @@ class Notebook {
 			this.open(focusedId);
 			this._togglePanel("panel-priority");
 		}
+	}
+
+	_bindLabelPicker() {
+		if (!this.labelPickerDialog || !this.labelPickerInput || !this.labelPickerList) return;
+		this.labelPickerInput.addEventListener("input", () => {
+			this._labelPickerIndex = 0;
+			this._renderLabelPickerList();
+		});
+		this.labelPickerInput.addEventListener("keydown", event => {
+			if (event.isComposing) return;
+			const next = event.key === "ArrowDown" || (event.ctrlKey && (event.key === "j" || event.key === "n"));
+			const prev = event.key === "ArrowUp" || (event.ctrlKey && (event.key === "k" || event.key === "p"));
+			if (next) {
+				event.preventDefault();
+				if (this._labelPickerItems.length) {
+					this._labelPickerIndex = (this._labelPickerIndex + 1) % this._labelPickerItems.length;
+					this._renderLabelPickerSelection();
+				}
+			} else if (prev) {
+				event.preventDefault();
+				if (this._labelPickerItems.length) {
+					this._labelPickerIndex = (this._labelPickerIndex - 1 + this._labelPickerItems.length) % this._labelPickerItems.length;
+					this._renderLabelPickerSelection();
+				}
+			} else if (event.key === "Enter") {
+				event.preventDefault();
+				this._chooseLabelPickerItem(this._labelPickerIndex);
+			}
+		});
+		this.labelPickerDialog.addEventListener("click", event => {
+			if (event.target === this.labelPickerDialog) this.labelPickerDialog.close();
+		});
+	}
+
+	openLabelPicker() {
+		if (!this.labelPickerDialog || !this.labelPickerInput || !this.labelPickerList) return;
+		this.labelPickerInput.value = "";
+		this._labelPickerIndex = 0;
+		this._renderLabelPickerList();
+		if (!this.labelPickerDialog.open) this.labelPickerDialog.showModal();
+		this.labelPickerInput.focus();
+	}
+
+	_labelPickerCandidates(query) {
+		const scoped = this.scopedNotes();
+		const labels = this.labelsOf(scoped);
+		const counts = this.labelCounts(scoped);
+		const colors = this.labelColors();
+		const all = [
+			{ label: null, name: "All labels", count: scoped.length, color: "default" },
+			...labels.map(label => ({
+				label,
+				name: label,
+				count: counts.get(label.toLowerCase()) || 0,
+				color: colors.get(label.toLowerCase()) || "default",
+			})),
+		];
+		const trimmed = (query || "").trim().toLowerCase();
+		if (!trimmed) return all;
+		const words = trimmed.split(/\s+/).filter(Boolean);
+		return all.filter(entry => words.every(word => entry.name.toLowerCase().includes(word)));
+	}
+
+	_renderLabelPickerList() {
+		if (!this.labelPickerList) return;
+		const items = this._labelPickerCandidates(this.labelPickerInput ? this.labelPickerInput.value : "");
+		this._labelPickerItems = items;
+		if (this._labelPickerIndex >= items.length) this._labelPickerIndex = 0;
+		if (!items.length) {
+			this.labelPickerList.replaceChildren(el("p", { class: "switcher-empty" }, "No matching labels."));
+			return;
+		}
+		const activeLower = this.label ? this.label.toLowerCase() : null;
+		this.labelPickerList.replaceChildren(...items.map((entry, idx) => {
+			const isCurrent = entry.label === null
+				? activeLower === null
+				: entry.label.toLowerCase() === activeLower;
+			return el("button", {
+				type: "button",
+				class: "switcher-item" + (isCurrent ? " current" : ""),
+				role: "option",
+				"aria-selected": String(idx === this._labelPickerIndex),
+				dataset: { labelColor: entry.color },
+				onmouseenter: () => { this._labelPickerIndex = idx; this._renderLabelPickerSelection(); },
+				onclick: () => this._chooseLabelPickerItem(idx),
+			},
+				el("span", { class: "label-dot" }),
+				el("span", { class: "switcher-title" }, entry.name),
+				el("span", { class: "switcher-meta" }, `${entry.count} ${entry.count === 1 ? "note" : "notes"}`));
+		}));
+	}
+
+	_renderLabelPickerSelection() {
+		if (!this.labelPickerList) return;
+		const children = this.labelPickerList.children || [];
+		for (let i = 0; i < children.length; i++) {
+			children[i].setAttribute("aria-selected", String(i === this._labelPickerIndex));
+		}
+		const active = children[this._labelPickerIndex];
+		if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" });
+	}
+
+	_chooseLabelPickerItem(index) {
+		const entry = this._labelPickerItems[index];
+		if (!entry) return;
+		if (this.labelPickerDialog && this.labelPickerDialog.open) this.labelPickerDialog.close();
+		if (typeof location !== "undefined" && typeof currentView === "function" && currentView() !== "notes") {
+			location.hash = "#/notes";
+		}
+		this._selectLabelFilter(entry.label, { focusCard: true });
 	}
 
 	_bindSwitcher() {
