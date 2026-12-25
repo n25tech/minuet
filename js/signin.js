@@ -112,13 +112,20 @@ function cachedKeys(user) {
     return userKeys(user, "cache");
 }
 
+function syncedKeys(user) {
+    return userKeys(user, "synced");
+}
+
 async function signOut() {
     await Promise.all(window.minuetAuth.docs.map(doc => doc.settle()));
     const user = window.minuetAuth.user;
     const unsynced = user ? unsyncedKeys(user) : [];
     if (unsynced.length && !confirm("Some edits haven't synced to your account and will be lost on this device. Sign out anyway?")) return;
     unsynced.forEach(key => localStorage.removeItem(key));
-    if (user) cachedKeys(user).forEach(key => localStorage.removeItem(key));
+    if (user) {
+        cachedKeys(user).forEach(key => localStorage.removeItem(key));
+        syncedKeys(user).forEach(key => localStorage.removeItem(key));
+    }
     try {
         await fetch(`${originDomain}/api/auth/session`, { method: "DELETE", credentials: "include" });
     } catch (error) {
@@ -164,22 +171,46 @@ const SYNC_STATUS_COPY = {
     },
 };
 
+function latestSyncedAt() {
+    let latest = 0;
+    for (const doc of window.minuetAuth.docs) {
+        if (doc && doc.lastSyncedAt && doc.lastSyncedAt > latest) latest = doc.lastSyncedAt;
+    }
+    return latest || null;
+}
+
+function formatAccountSyncTime(timestamp) {
+    if (!timestamp) return "";
+    if (typeof formatSyncTime === "function") return formatSyncTime(timestamp);
+    return new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+}
+
 function renderSyncStatus() {
     const user = window.minuetAuth.user;
     const status = overallSyncStatus();
     const copy = SYNC_STATUS_COPY[status] || SYNC_STATUS_COPY.synced;
+    const syncedAt = user ? latestSyncedAt() : null;
+    const timeLabel = formatAccountSyncTime(syncedAt);
+    const shortStatus = status === "synced" && timeLabel ? `Cloud synced ${timeLabel}` : copy.short;
     const toggle = document.getElementById("signin-toggle");
     if (toggle && user) {
         const dot = toggle.querySelector(".signin-status-dot");
         if (dot) dot.dataset.sync = status;
         const label = user.email || user.name || "Signed in";
-        toggle.title = `Signed in as ${label} · ${copy.short}`;
-        toggle.setAttribute("aria-label", `Signed in as ${label}, ${copy.short}. Account menu`);
+        toggle.title = `Signed in as ${label} · ${shortStatus}`;
+        toggle.setAttribute("aria-label", `Signed in as ${label}, ${shortStatus}. Account menu`);
     }
     const panelStatus = document.getElementById("account-sync-status");
-    if (panelStatus) panelStatus.textContent = copy.panel;
+    if (panelStatus) {
+        if (status === "synced" && timeLabel) panelStatus.textContent = `Synced to cloud · ${timeLabel}`;
+        else if ((status === "pending" || status === "offline") && timeLabel) panelStatus.textContent = `${copy.panel} Last cloud sync: ${timeLabel}.`;
+        else panelStatus.textContent = copy.panel;
+    }
     const retryBtn = document.getElementById("sync-now-button");
-    if (retryBtn) retryBtn.hidden = !user || (status !== "pending" && status !== "offline");
+    if (retryBtn) {
+        retryBtn.hidden = !user;
+        retryBtn.disabled = status === "syncing";
+    }
     const banner = document.getElementById("sync-banner");
     const bannerText = document.getElementById("sync-banner-text");
     if (banner && bannerText) {
@@ -187,7 +218,7 @@ function renderSyncStatus() {
         banner.hidden = !showBanner;
         if (showBanner) {
             banner.dataset.sync = status;
-            bannerText.textContent = copy.banner;
+            bannerText.textContent = timeLabel ? `${copy.banner} (Last cloud sync: ${timeLabel})` : copy.banner;
         }
     }
 }

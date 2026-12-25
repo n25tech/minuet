@@ -57,6 +57,7 @@ export function createEditor(parent, { placeholder = '', onChange, onShortcut })
             { key: 'Mod-b', run: shortcut('bold') },
             { key: 'Mod-i', run: shortcut('italic') },
             { key: 'Mod-k', run: shortcut('link') },
+            { key: 'Mod-Shift-x', run: shortcut('strike') },
             ...defaultKeymap,
             ...historyKeymap,
             indentWithTab,

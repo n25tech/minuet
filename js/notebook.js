@@ -59,6 +59,9 @@ const ICONS = {
 	unarchive: "M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 9.5l5.5 5.5H14v2h-4v-2H6.5L12 9.5zM5.12 5l.81-1h12l.94 1H5.12z",
 	drag: "M11 18c0 1.1-.9 2-2 2s-2-.9-2-2 .9-2 2-2 2 .9 2 2zm-2-8c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0-6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm6 4c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z",
 	toTop: "M8 11h3v10h2V11h3l-4-4-4 4zM4 3v2h16V3H4z",
+	cloudDone: "M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM10 17l-3.5-3.5 1.41-1.41L10 14.17 15.18 9l1.41 1.41L10 17z",
+	cloudOff: "M19.35 10.04C18.67 6.59 15.64 4 12 4c-1.48 0-2.85.43-4.01 1.17l1.46 1.46C10.21 6.23 11.08 6 12 6c3.04 0 5.5 2.46 5.5 5.5v.5H19c1.66 0 3 1.34 3 3 0 1.13-.64 2.11-1.56 2.62l1.45 1.45C23.16 18.16 24 16.68 24 15c0-2.64-2.05-4.78-4.65-4.96zM3 5.27l2.75 2.74C2.56 8.15 0 10.77 0 14c0 3.31 2.69 6 6 6h11.73l2 2L21 20.73 4.27 4 3 5.27zM7.73 10l8 8H6c-2.21 0-4-1.79-4-4s1.79-4 4-4h1.73z",
+	cloudSync: "M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96zM14 13v4h-4v-4H7l5-5 5 5h-3z",
 };
 
 function icon(name, size = 18) {
@@ -209,20 +212,64 @@ function isBlankNote(note) {
 	return !note.title.trim() && !note.text.trim() && !(note.items || []).some(item => item.text.trim());
 }
 
+function isDesktopShortcuts() {
+	if (typeof window !== "undefined" && typeof window.isDesktopShortcutsEnabled === "function") {
+		return window.isDesktopShortcutsEnabled();
+	}
+	if (typeof navigator !== "undefined" && /Android/i.test(navigator.userAgent || "")) return false;
+	if (typeof matchMedia === "function") {
+		const touchOnly = matchMedia("(hover: none) and (pointer: coarse)");
+		if (touchOnly && touchOnly.matches) return false;
+	}
+	return true;
+}
+
+function isEditableNoteTarget(target) {
+	if (typeof window !== "undefined" && typeof window.isEditableElement === "function") return window.isEditableElement(target);
+	if (!target || typeof target !== "object") return false;
+	if (target.isContentEditable) return true;
+	const tag = (target.tagName || "").toUpperCase();
+	if (tag === "TEXTAREA" || tag === "SELECT") return true;
+	if (tag === "INPUT") {
+		const type = (target.type || "text").toLowerCase();
+		return !["button", "submit", "reset", "checkbox", "radio"].includes(type);
+	}
+	if (typeof target.closest === "function" && target.closest(".cm-editor")) return true;
+	return false;
+}
+
+/* Normalise Alt/Option shortcut keys across Linux, Windows, and macOS (where Option+letter alters event.key). */
+function altShortcutKey(event) {
+	const code = event.code || "";
+	if (/^Key[A-Z]$/.test(code)) return code.slice(3).toLowerCase();
+	if (code === "BracketLeft") return "[";
+	if (code === "BracketRight") return "]";
+	if (code === "PageUp") return "pageup";
+	if (code === "PageDown") return "pagedown";
+	return (event.key || "").toLowerCase();
+}
+
 class Notebook {
 	constructor() {
 		this.grid = document.getElementById("notes-grid");
 		this.labelRow = document.getElementById("notes-labels");
 		this.search = document.getElementById("notes-search");
 		this.viewToggle = document.getElementById("notes-view");
+		this.syncStatus = document.getElementById("notes-sync-status");
 		this.composer = document.querySelector(".note-composer");
 		this.dialog = document.getElementById("note-dialog");
+		this.switcherDialog = document.getElementById("note-switcher-dialog");
+		this.switcherInput = document.getElementById("note-switcher-input");
+		this.switcherList = document.getElementById("note-switcher-list");
 		this.archived = false;   // false for active notes, true for archived notes
 		this.label = null;   // label filter, or null for every label
 		this.draft = null;   // the note open in the editor
 		this._openedLabels = [];
 		this._labelTab = null;
 		this._labelMenu = null;
+		this._switcherItems = [];
+		this._switcherIndex = 0;
+		this._syncingNow = false;
 		this.unsaved = [];   // { isBusy, flush } for editors holding text not yet in the store (the diary box)
 		this.store = new SyncedList({
 			endpoint: "/api/storage/notebook",
@@ -238,10 +285,45 @@ class Notebook {
 	init() {
 		document.getElementById("notes-search-icon").append(icon("search", 18));
 		this.search.addEventListener("input", () => this.render());
+		this.search.addEventListener("keydown", event => {
+			if (event.isComposing) return;
+			if (event.key === "Escape") {
+				event.preventDefault();
+				if (this.search.value) {
+					this.search.value = "";
+					this.render();
+				} else if (typeof this.search.blur === "function") {
+					this.search.blur();
+				}
+			} else if (event.key === "Enter") {
+				const first = this.orderedVisibleNotes()[0];
+				if (first) {
+					event.preventDefault();
+					this.open(first.id);
+				}
+			} else if (event.key === "ArrowDown") {
+				const cards = this._cardElements();
+				if (cards.length) {
+					event.preventDefault();
+					cards[0].focus();
+				}
+			}
+		});
 		if (this.viewToggle) {
 			this.viewToggle.addEventListener("click", event => {
 				const button = event.target.closest("[data-notes-view]");
 				if (button) this.setView(button.dataset.notesView === "archived");
+			});
+		}
+		if (this.syncStatus) {
+			this.syncStatus.addEventListener("click", () => {
+				if (!this.store.doc.signedIn) {
+					if (typeof toggleSigninMenu === "function") toggleSigninMenu();
+					else if (typeof toast === "function") toast(["Sign in from the top bar to sync notes with the cloud."]);
+					return;
+				}
+				if (typeof syncNow === "function") syncNow();
+				else if (typeof this.store.doc.refresh === "function") this.store.doc.refresh();
 			});
 		}
 		document.getElementById("notes-new-text").addEventListener("click", () => this.create("plain"));
@@ -250,16 +332,20 @@ class Notebook {
 		document.getElementById("notes-new-markdown").append(icon("markdown", 20));
 		document.getElementById("notes-new-markdown").addEventListener("click", () => this.create("markdown"));
 		this._bindEditor();
+		this._bindSwitcher();
+		this._bindShortcuts();
 		// Code colouring arrives after the first draw; show it once it has.
 		document.addEventListener("minuet:markdown-ready", () => {
 			this.render();
 			this._renderPreview(true);
 		});
 		document.addEventListener("minuet:sync", () => {
+			this._renderSyncIndicators();
 			if (!this.draft || this.store.doc.status !== "synced") return;
 			const edited = this._part("edited");
 			if (edited && edited.textContent === "Saved offline · will sync") edited.textContent = "Saved";
 		});
+		document.addEventListener("minuet:auth", () => this._renderSyncIndicators());
 		document.addEventListener("minuet:calendar", () => {
 			this.render();
 			if (this.draft) {
@@ -273,6 +359,7 @@ class Notebook {
 		});
 		this.store.init();
 		this.render();
+		this._renderSyncIndicators();
 		this._loadCodeEditor();
 		return this;
 	}
@@ -381,6 +468,198 @@ class Notebook {
 		if (query) notes = notes.filter(note => noteMatches(note, query));
 		if (this.label) notes = notes.filter(note => (note.labels || []).some(label => label.toLowerCase() === this.label.toLowerCase()));
 		return [...notes].sort((a, b) => (priorityRank(b) - priorityRank(a)) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
+	}
+
+	/* Visible notes in the exact visual order drawn on the page (pinned section first, then others). */
+	orderedVisibleNotes() {
+		const notes = this.visibleNotes();
+		if (this.archived) return notes;
+		return [...notes.filter(note => note.pinned), ...notes.filter(note => !note.pinned)];
+	}
+
+	/* ---------- Cloud sync indicators ---------- */
+
+	_formatSyncTime(timestamp) {
+		if (!timestamp) return "";
+		if (typeof formatSyncTime === "function") return formatSyncTime(timestamp);
+		return new Date(timestamp).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+	}
+
+	_formatSyncTimeFull(timestamp) {
+		if (!timestamp) return "";
+		if (typeof formatSyncTimeFull === "function") return formatSyncTimeFull(timestamp);
+		return new Date(timestamp).toLocaleString();
+	}
+
+	/* True when this specific note's stored copy matches the last server-confirmed snapshot. */
+	_isNoteConfirmedInCloud(noteId) {
+		const doc = this.store.doc;
+		if (!doc || !doc.signedIn || !Array.isArray(doc.base)) return false;
+		const stored = this.store.get(noteId);
+		if (!stored) return false;
+		const baseNote = doc.base.find(item => item.id === noteId);
+		return !!baseNote && JSON.stringify(stored) === JSON.stringify(baseNote);
+	}
+
+	/* Compute icon, label, state, and tooltip for either the notebook toolbar or an open note draft. */
+	_syncStateInfo(draft = null) {
+		const doc = this.store.doc || {};
+		const syncedAt = doc.lastSyncedAt || null;
+		const shortTime = this._formatSyncTime(syncedAt);
+		const fullTime = this._formatSyncTimeFull(syncedAt);
+		if (!doc.signedIn) {
+			return {
+				state: "local",
+				iconName: "cloudOff",
+				text: "Local storage only",
+				title: "Saved only in this browser's local storage. Sign in to sync with the cloud.",
+			};
+		}
+		if (draft) {
+			const normalized = this._normalized(draft);
+			const blank = isBlankNote(normalized) && !isDefaultNote(draft);
+			const dirty = !blank && JSON.stringify(normalized) !== this.lastSaved;
+			if (doc.pending > 0 || this._syncingNow) {
+				return {
+					state: "syncing",
+					iconName: "cloudSync",
+					text: "Syncing to cloud…",
+					title: fullTime ? `Syncing changes to the cloud… Last cloud sync: ${fullTime}` : "Syncing changes to the cloud…",
+				};
+			}
+			if (dirty) {
+				if (doc.online === false) {
+					return {
+						state: "pending",
+						iconName: "cloudOff",
+						text: shortTime ? `Not synced · last ${shortTime}` : "Not synced · local only",
+						title: fullTime
+							? `Edits are only in local storage and will sync when online. Last cloud sync: ${fullTime}.`
+							: "Edits are only in local storage and will sync when online.",
+					};
+				}
+				return {
+					state: "syncing",
+					iconName: "cloudSync",
+					text: shortTime ? `Unsaved edits · synced ${shortTime}` : "Unsaved edits…",
+					title: "Edits will autosave and sync to the cloud shortly. Press Ctrl+S or click to sync now.",
+				};
+			}
+			if (this.draftIsNew && !this.store.get(draft.id)) {
+				return {
+					state: doc.online === false ? "offline" : "synced",
+					iconName: doc.online === false ? "cloudOff" : "cloudDone",
+					text: shortTime ? `Not saved yet · synced ${shortTime}` : "Not saved yet",
+					title: "Start typing to save and sync this note to the cloud.",
+				};
+			}
+			const confirmed = this._isNoteConfirmedInCloud(draft.id);
+			if (!confirmed) {
+				return {
+					state: "pending",
+					iconName: "cloudOff",
+					text: shortTime ? `Saved locally · last sync ${shortTime}` : "Saved locally · not synced",
+					title: fullTime
+						? `This note has local changes not yet confirmed in the cloud. Last cloud sync: ${fullTime}. Click to retry sync.`
+						: "This note has local changes not yet confirmed in the cloud. Click to retry sync.",
+				};
+			}
+			if (doc.online === false) {
+				return {
+					state: "offline",
+					iconName: "cloudOff",
+					text: shortTime ? `Offline · Cloud synced ${shortTime}` : "Offline · cached",
+					title: fullTime
+						? `Offline. This note was last confirmed in the cloud at ${fullTime}. Click to retry sync.`
+						: "Offline — showing cached note. Click to retry sync.",
+				};
+			}
+			if (doc.status === "syncing") {
+				return {
+					state: "syncing",
+					iconName: "cloudSync",
+					text: shortTime ? `Checking cloud · ${shortTime}` : "Checking cloud…",
+					title: fullTime ? `Checking cloud sync… Last cloud sync: ${fullTime}` : "Checking cloud sync…",
+				};
+			}
+			return {
+				state: "synced",
+				iconName: "cloudDone",
+				text: shortTime ? `Cloud synced ${shortTime}` : "Cloud synced",
+				title: fullTime
+					? `Confirmed in the cloud at ${fullTime}. Click to sync now (Ctrl+S).`
+					: "Confirmed in the cloud. Click to sync now (Ctrl+S).",
+			};
+		}
+		if (doc.status === "syncing") {
+			return {
+				state: "syncing",
+				iconName: "cloudSync",
+				text: "Syncing to cloud…",
+				title: fullTime ? `Syncing notes with the cloud… Last cloud sync: ${fullTime}` : "Syncing notes with the cloud…",
+			};
+		}
+		if (doc.status === "pending") {
+			return {
+				state: "pending",
+				iconName: "cloudOff",
+				text: shortTime ? `Pending sync · last ${shortTime}` : "Pending cloud sync",
+				title: fullTime
+					? `Some changes are in local storage waiting to sync. Last cloud sync: ${fullTime}. Click to sync now.`
+					: "Some changes are in local storage waiting to sync. Click to sync now.",
+			};
+		}
+		if (doc.status === "offline") {
+			return {
+				state: "offline",
+				iconName: "cloudOff",
+				text: shortTime ? `Offline · Cloud synced ${shortTime}` : "Offline · cached",
+				title: fullTime
+					? `Offline. Notes last confirmed in the cloud at ${fullTime}. Click to retry sync.`
+					: "Offline — showing cached notes. Click to retry sync.",
+			};
+		}
+		return {
+			state: "synced",
+			iconName: "cloudDone",
+			text: shortTime ? `Cloud synced ${shortTime}` : "Cloud synced",
+			title: fullTime
+				? `Notes confirmed in the cloud at ${fullTime}. Click to sync now.`
+				: "Notes confirmed in the cloud. Click to sync now.",
+		};
+	}
+
+	_applySyncPill(button, info) {
+		if (!button) return;
+		button.dataset.sync = info.state;
+		button.title = info.title;
+		button.setAttribute("aria-label", info.text);
+		button.replaceChildren(icon(info.iconName, 14), el("span", {}, info.text));
+	}
+
+	_renderSyncIndicators() {
+		if (this.syncStatus) this._applySyncPill(this.syncStatus, this._syncStateInfo(null));
+		const noteSync = this._part("sync-status");
+		if (noteSync && this.draft) this._applySyncPill(noteSync, this._syncStateInfo(this.draft));
+	}
+
+	async _syncNowFromEditor() {
+		if (!this.draft) return;
+		this._autosave();
+		if (!this.store.doc.signedIn) {
+			this._renderSyncIndicators();
+			if (typeof toast === "function") toast(["Saved locally. Sign in from the top bar to sync with the cloud."]);
+			return;
+		}
+		this._syncingNow = true;
+		this._renderSyncIndicators();
+		try {
+			if (this.store.doc.saving) await this.store.doc.saving;
+			if (typeof this.store.doc.refresh === "function") await this.store.doc.refresh();
+		} finally {
+			this._syncingNow = false;
+			this._renderSyncIndicators();
+		}
 	}
 
 	/* Archive or unarchive one note. Archiving unpins it and takes it off the calendar while archived. */
@@ -579,7 +858,12 @@ class Notebook {
 		const prio = normalizePriority(note.priority);
 		const card = el("article", {
 			class: "note-card",
-			dataset: { color: effectiveNoteColor(note, colors), ...(prio ? { priority: prio } : {}), ...(note.archived ? { archived: "true" } : {}) },
+			dataset: {
+				noteId: note.id,
+				color: effectiveNoteColor(note, colors),
+				...(prio ? { priority: prio } : {}),
+				...(note.archived ? { archived: "true" } : {}),
+			},
 			tabIndex: 0,
 			onclick: open,
 			onkeydown: event => { if (event.key === "Enter" && event.target === card) open(); },
@@ -725,8 +1009,9 @@ class Notebook {
 		// A note that already uses formatting opens showing it; new and plain notes open for typing.
 		this.previewing = !isNew && this.draft.type === "markdown" && hasMarkdown(this.draft.text);
 		this._renderDraft();
-		this.dialog.showModal();
+		if (!this.dialog.open) this.dialog.showModal();
 		this._autosize();
+		this._renderSyncIndicators();
 		if (!isNew) this._part("title").focus();
 		else if (this.draft.type === "list") this._focusItem(this.draft.items[0].id);
 		else this._text.focus();
@@ -775,8 +1060,8 @@ class Notebook {
 
 		const pin = this._part("pin");
 		pin.setAttribute("aria-pressed", String(!!draft.pinned));
-		pin.title = draft.pinned ? "Unpin note" : "Pin note";
-		pin.setAttribute("aria-label", pin.title);
+		pin.title = draft.pinned ? "Unpin note (Alt+P)" : "Pin note (Alt+P)";
+		pin.setAttribute("aria-label", draft.pinned ? "Unpin note" : "Pin note");
 
 		this._renderCalendarLinks();
 		const draftChips = [];
@@ -790,7 +1075,7 @@ class Notebook {
 		prioButton.setAttribute("aria-pressed", String(!!prio));
 		if (prio) prioButton.dataset.priority = prio;
 		else delete prioButton.dataset.priority;
-		prioButton.title = prio ? `Priority: ${PRIORITY_LABELS[prio]}` : "Priority";
+		prioButton.title = prio ? `Priority: ${PRIORITY_LABELS[prio]} (Alt+Shift+P)` : "Priority (Alt+Shift+P)";
 		document.querySelectorAll("#note-panel-priority button").forEach(button => {
 			button.setAttribute("aria-pressed", String(button.dataset.priority === prio));
 		});
@@ -813,7 +1098,7 @@ class Notebook {
 			const archived = !!draft.archived;
 			const archiveLabel = archived ? "Unarchive note" : "Archive note";
 			archiveButton.hidden = this.draftIsNew || fixed;
-			archiveButton.title = archiveLabel;
+			archiveButton.title = `${archiveLabel} (Alt+A)`;
 			archiveButton.setAttribute("aria-label", archiveLabel);
 			archiveButton.setAttribute("aria-pressed", String(archived));
 			archiveButton.replaceChildren(icon(archived ? "unarchive" : "archive", 20));
@@ -824,6 +1109,7 @@ class Notebook {
 		});
 		this._autosize();
 		this._scheduleAutosave();
+		this._renderSyncIndicators();
 	}
 
 	_renderCalendarLinks() {
@@ -1325,22 +1611,35 @@ class Notebook {
 		});
 
 		// Bottom bar: colour, priority and label panels, and the options menu.
-		const togglePanel = id => {
-			for (const panel of ["panel-colors", "panel-priority", "panel-labels"]) this._part(panel).hidden = panel !== id || !this._part(panel).hidden;
+		this._togglePanel = id => {
+			const wasHidden = this._part(id).hidden;
+			for (const panel of ["panel-colors", "panel-priority", "panel-labels"]) this._part(panel).hidden = panel !== id || !wasHidden;
 			if (this._part("panel-labels").hidden) {
 				this._labelTab = null;
 				this._closeLabelMenu();
-			} else if (id === "panel-labels") {
-				this._part("labels").focus();
+			}
+			if (wasHidden) {
+				if (id === "panel-labels") {
+					const input = this._part("labels");
+					input.focus();
+					if (typeof input.setSelectionRange === "function") input.setSelectionRange(input.value.length, input.value.length);
+				} else if (id === "panel-colors" || id === "panel-priority") {
+					const activeBtn = this._part(id).querySelector?.('[aria-pressed="true"]') || this._part(id).children?.[0];
+					if (activeBtn && typeof activeBtn.focus === "function") activeBtn.focus();
+				}
+			} else {
+				this._focusBody();
 			}
 		};
-		this._part("color-button").addEventListener("click", () => togglePanel("panel-colors"));
-		this._part("priority-button").addEventListener("click", () => togglePanel("panel-priority"));
-		this._part("label-button").addEventListener("click", () => togglePanel("panel-labels"));
+		this._part("color-button").addEventListener("click", () => this._togglePanel("panel-colors"));
+		this._part("priority-button").addEventListener("click", () => this._togglePanel("panel-priority"));
+		this._part("label-button").addEventListener("click", () => this._togglePanel("panel-labels"));
 		const calBtn = this._part("calendar-button");
 		if (calBtn) calBtn.addEventListener("click", () => this._addNoteToCalendar());
 		const archiveButton = this._part("archive-button");
 		if (archiveButton) archiveButton.addEventListener("click", () => this._toggleArchiveDraft());
+		const syncBtn = this._part("sync-status");
+		if (syncBtn) syncBtn.addEventListener("click", () => this._syncNowFromEditor());
 		const menu = this._part("menu");
 		const setMenu = open => {
 			menu.hidden = !open;
@@ -1363,11 +1662,24 @@ class Notebook {
 			if (!event.target?.closest?.("#note-panel-labels")) this._closeLabelMenu();
 			if (event.target === this.dialog) this.dialog.close();   // the backdrop closes (and saves), like Keep
 		});
+		// Capture phase so editor shortcuts work even when CodeMirror or inputs have focus.
+		this.dialog.addEventListener("keydown", event => this._onEditorKeydown(event), true);
 		this.dialog.addEventListener("keydown", event => {
 			if (event.key === "Escape" && this._labelMenu) {
 				event.preventDefault();
 				this._closeLabelMenu();
 				return;
+			}
+			if (event.key === "Escape") {
+				const openPanel = ["panel-colors", "panel-priority", "panel-labels"].find(p => !this._part(p).hidden);
+				if (openPanel) {
+					event.preventDefault();
+					this._part(openPanel).hidden = true;
+					this._labelTab = null;
+					this._closeLabelMenu();
+					this._focusBody();
+					return;
+				}
 			}
 			if (event.key === "Escape" && !menu.hidden) {
 				event.preventDefault();
@@ -1551,12 +1863,388 @@ class Notebook {
 		});
 		text.addEventListener("keydown", event => {
 			if (!this.draft || this.draft.type !== "markdown") return;   // a plain note has no formatting
-			if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-			const format = { b: "bold", i: "italic", k: "link" }[event.key.toLowerCase()];
+			if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+			const lower = event.key.toLowerCase();
+			let format = null;
+			if (!event.shiftKey) format = { b: "bold", i: "italic", k: "link" }[lower];
+			else if (lower === "x") format = "strike";
 			if (!format) return;
 			event.preventDefault();
 			this._format(format);
 		});
+	}
+
+	/* ---------- Keyboard shortcuts & Quick Switcher ---------- */
+
+	_focusBody() {
+		if (!this.draft) return;
+		if (this.draft.type === "list") {
+			const firstOpen = (this.draft.items || []).find(item => !item.done);
+			if (firstOpen) this._focusItem(firstOpen.id);
+			else this._addItem();
+			return;
+		}
+		if (this.draft.type === "markdown" && this.previewing) {
+			this.previewing = false;
+			this._renderDraft();
+		}
+		this._text.focus();
+	}
+
+	_switchAdjacentNote(delta) {
+		if (!this.draft) return;
+		const currentId = this.draft.id;
+		const notes = this.orderedVisibleNotes();
+		const index = notes.findIndex(note => note.id === currentId);
+		if (notes.length < 2 || index === -1) return;
+		const target = notes[(index + delta + notes.length) % notes.length];
+		if (!target || target.id === currentId) return;
+		this._saveDraft();
+		const fresh = this.store.get(target.id);
+		if (fresh) this._edit(structuredClone(fresh), false);
+	}
+
+	_createAnotherFromEditor() {
+		if (!this.draft) return;
+		const kind = this.draft.type || "plain";
+		this._saveDraft();
+		this.create(kind);
+	}
+
+	_onEditorKeydown(event) {
+		if (!this.draft || event.isComposing || !isDesktopShortcuts()) return;
+		const mod = !!(event.ctrlKey || event.metaKey);
+		const lower = (event.key || "").toLowerCase();
+		if (mod && !event.altKey && !event.shiftKey) {
+			if (lower === "s") {
+				event.preventDefault();
+				event.stopPropagation?.();
+				this._syncNowFromEditor();
+				return;
+			}
+			if (event.key === "Enter") {
+				event.preventDefault();
+				event.stopPropagation?.();
+				this.dialog.close();
+				return;
+			}
+		}
+		if (!event.altKey || mod) return;
+		const key = altShortcutKey(event);
+		if (event.shiftKey) {
+			if (key === "p") {
+				event.preventDefault();
+				event.stopPropagation?.();
+				this._togglePanel("panel-priority");
+			}
+			return;
+		}
+		const handled = () => {
+			event.preventDefault();
+			event.stopPropagation?.();
+		};
+		if (key === "l") {
+			handled();
+			this._togglePanel("panel-labels");
+		} else if (key === "c") {
+			handled();
+			this._togglePanel("panel-colors");
+		} else if (key === "p") {
+			handled();
+			this.draft.pinned = !this.draft.pinned;
+			if (this.draft.pinned) delete this.draft.archived;
+			this._renderDraft();
+		} else if (key === "a") {
+			handled();
+			this._toggleArchiveDraft();
+		} else if (key === "d") {
+			handled();
+			this._addNoteToCalendar();
+		} else if (key === "v" && this.draft.type === "markdown") {
+			handled();
+			this.previewing = !this.previewing;
+			this._renderDraft();
+			if (!this.previewing) this._text.focus();
+		} else if (key === "s" && this.draft.type === "markdown" && this.wideScreen?.matches && !this.previewing) {
+			handled();
+			this.split = !this.split;
+			try { localStorage.setItem("note_split", this.split ? "on" : "off"); } catch { /* not remembered */ }
+			this._renderDraft();
+			this._text.focus();
+		} else if (key === "t") {
+			handled();
+			this._part("title").focus();
+		} else if (key === "b") {
+			handled();
+			this._focusBody();
+		} else if (key === "[" || key === "pageup") {
+			handled();
+			this._switchAdjacentNote(-1);
+		} else if (key === "]" || key === "pagedown") {
+			handled();
+			this._switchAdjacentNote(1);
+		} else if (key === "n") {
+			handled();
+			this._createAnotherFromEditor();
+		} else if (key === "o") {
+			handled();
+			this.openSwitcher();
+		}
+	}
+
+	_cardElements() {
+		if (!this.grid || typeof this.grid.querySelectorAll !== "function") return [];
+		return [...this.grid.querySelectorAll(".note-card")];
+	}
+
+	_focusedCardNoteId() {
+		const active = typeof document !== "undefined" ? document.activeElement : null;
+		const card = active && typeof active.closest === "function" ? active.closest(".note-card") : null;
+		return card && card.dataset ? card.dataset.noteId || null : null;
+	}
+
+	_focusCardById(noteId) {
+		const card = this._cardElements().find(el => el.dataset?.noteId === noteId);
+		if (!card) return;
+		card.focus();
+		if (typeof card.scrollIntoView === "function") card.scrollIntoView({ block: "nearest" });
+	}
+
+	_moveCardFocus(delta) {
+		const cards = this._cardElements();
+		if (!cards.length) return;
+		const active = typeof document !== "undefined" ? document.activeElement : null;
+		const currentCard = active && typeof active.closest === "function" ? active.closest(".note-card") : null;
+		const index = currentCard ? cards.indexOf(currentCard) : -1;
+		const nextIndex = index === -1
+			? (delta > 0 ? 0 : cards.length - 1)
+			: (index + delta + cards.length) % cards.length;
+		const target = cards[nextIndex];
+		if (!target) return;
+		target.focus();
+		if (typeof target.scrollIntoView === "function") target.scrollIntoView({ block: "nearest" });
+	}
+
+	_cycleLabel(delta) {
+		const labels = this.labelsOf(this.scopedNotes());
+		if (!labels.length) return;
+		const options = [null, ...labels];
+		const index = this.label === null
+			? 0
+			: options.findIndex(item => item && item.toLowerCase() === this.label.toLowerCase());
+		const next = options[((index === -1 ? 0 : index) + delta + options.length) % options.length];
+		this.label = next;
+		this.render();
+	}
+
+	_bindShortcuts() {
+		document.addEventListener("keydown", event => this._onDocumentKeydown(event));
+	}
+
+	_onDocumentKeydown(event) {
+		if (!isDesktopShortcuts() || event.isComposing || event.defaultPrevented) return;
+		// Alt+O: Quick switch to any note from anywhere in the app (except inside other utility dialogs).
+		if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey && altShortcutKey(event) === "o") {
+			if (this.switcherDialog && this.switcherDialog.open) {
+				event.preventDefault();
+				this.switcherDialog.close();
+				return;
+			}
+			const otherDialog = typeof document.querySelector === "function" && document.querySelector("dialog[open]:not(#note-dialog)");
+			if (otherDialog) return;
+			event.preventDefault();
+			this.openSwitcher();
+			return;
+		}
+
+		// Notes-page single-key shortcuts: only when Notes view is active, no dialog is open, and not typing.
+		if (typeof currentView === "function" && currentView() !== "notes") return;
+		if (this.draft || (this.dialog && this.dialog.open) || (this.switcherDialog && this.switcherDialog.open)) return;
+		if (typeof document.querySelector === "function" && document.querySelector("dialog[open]")) return;
+		if (event.ctrlKey || event.metaKey || event.altKey) return;
+		if (isEditableNoteTarget(event.target)) return;
+
+		const key = event.key || "";
+		const lower = key.toLowerCase();
+		const focusedId = this._focusedCardNoteId();
+
+		if (!event.shiftKey) {
+			if (key === "/") {
+				event.preventDefault();
+				this.search.focus();
+				if (typeof this.search.select === "function") this.search.select();
+			} else if (lower === "c") {
+				event.preventDefault();
+				this.create("plain");
+			} else if (lower === "l") {
+				event.preventDefault();
+				this.create("list");
+			} else if (lower === "m") {
+				event.preventDefault();
+				this.create("markdown");
+			} else if (lower === "a") {
+				event.preventDefault();
+				this.setView(!this.archived);
+			} else if (key === "[") {
+				event.preventDefault();
+				this._cycleLabel(-1);
+			} else if (key === "]") {
+				event.preventDefault();
+				this._cycleLabel(1);
+			} else if (key === "0") {
+				if (this.label !== null) {
+					event.preventDefault();
+					this.label = null;
+					this.render();
+				}
+			} else if (lower === "j" || key === "ArrowDown" || key === "ArrowRight") {
+				event.preventDefault();
+				this._moveCardFocus(1);
+			} else if (lower === "k" || key === "ArrowUp" || key === "ArrowLeft") {
+				event.preventDefault();
+				this._moveCardFocus(-1);
+			} else if (lower === "e" && focusedId) {
+				event.preventDefault();
+				this.open(focusedId);
+			} else if (lower === "p" && focusedId) {
+				const note = this.store.get(focusedId);
+				if (note && !note.archived) {
+					event.preventDefault();
+					this.store.upsert({ ...note, pinned: !note.pinned });
+					this._focusCardById(focusedId);
+				}
+			}
+			return;
+		}
+
+		// Shift shortcuts act on the currently focused note card.
+		if (!focusedId) return;
+		if (lower === "a") {
+			const note = this.store.get(focusedId);
+			if (note && !isDefaultNote(note)) {
+				event.preventDefault();
+				this.setArchived(focusedId, !note.archived);
+			}
+		} else if (lower === "l") {
+			event.preventDefault();
+			this.open(focusedId);
+			this._togglePanel("panel-labels");
+		} else if (lower === "c") {
+			event.preventDefault();
+			this.open(focusedId);
+			this._togglePanel("panel-colors");
+		} else if (lower === "p") {
+			event.preventDefault();
+			this.open(focusedId);
+			this._togglePanel("panel-priority");
+		}
+	}
+
+	_bindSwitcher() {
+		if (!this.switcherDialog || !this.switcherInput || !this.switcherList) return;
+		this.switcherInput.addEventListener("input", () => {
+			this._switcherIndex = 0;
+			this._renderSwitcherList();
+		});
+		this.switcherInput.addEventListener("keydown", event => {
+			if (event.isComposing) return;
+			if (event.key === "ArrowDown") {
+				event.preventDefault();
+				if (this._switcherItems.length) {
+					this._switcherIndex = (this._switcherIndex + 1) % this._switcherItems.length;
+					this._renderSwitcherSelection();
+				}
+			} else if (event.key === "ArrowUp") {
+				event.preventDefault();
+				if (this._switcherItems.length) {
+					this._switcherIndex = (this._switcherIndex - 1 + this._switcherItems.length) % this._switcherItems.length;
+					this._renderSwitcherSelection();
+				}
+			} else if (event.key === "Enter") {
+				event.preventDefault();
+				this._chooseSwitcherItem(this._switcherIndex);
+			}
+		});
+		this.switcherDialog.addEventListener("click", event => {
+			if (event.target === this.switcherDialog) this.switcherDialog.close();
+		});
+	}
+
+	openSwitcher() {
+		if (!this.switcherDialog || !this.switcherInput || !this.switcherList) return;
+		this.switcherInput.value = "";
+		this._switcherIndex = 0;
+		this._renderSwitcherList();
+		if (!this.switcherDialog.open) this.switcherDialog.showModal();
+		this.switcherInput.focus();
+	}
+
+	_switcherCandidates(query) {
+		const active = this.store.items.filter(note => !note.archived);
+		const archived = this.store.items.filter(note => !!note.archived);
+		const sortNotes = list => [...list].sort((a, b) => (priorityRank(b) - priorityRank(a)) || ((b.updatedAt || 0) - (a.updatedAt || 0)));
+		const ordered = [
+			...sortNotes(active.filter(note => note.pinned)),
+			...sortNotes(active.filter(note => !note.pinned)),
+			...sortNotes(archived),
+		];
+		const trimmed = (query || "").trim();
+		return trimmed ? ordered.filter(note => noteMatches(note, trimmed)) : ordered;
+	}
+
+	_renderSwitcherList() {
+		if (!this.switcherList) return;
+		const items = this._switcherCandidates(this.switcherInput ? this.switcherInput.value : "");
+		this._switcherItems = items;
+		if (this._switcherIndex >= items.length) this._switcherIndex = 0;
+		if (!items.length) {
+			this.switcherList.replaceChildren(el("p", { class: "switcher-empty" }, "No matching notes."));
+			return;
+		}
+		const colors = this.labelColors();
+		const currentId = this.draft ? this.draft.id : null;
+		this.switcherList.replaceChildren(...items.map((note, idx) => {
+			const metaParts = [];
+			if (note.pinned) metaParts.push("Pinned");
+			if (note.archived) metaParts.push("Archived");
+			if (note.labels && note.labels.length) metaParts.push(note.labels.join(", "));
+			return el("button", {
+				type: "button",
+				class: "switcher-item" + (note.id === currentId ? " current" : ""),
+				role: "option",
+				"aria-selected": String(idx === this._switcherIndex),
+				dataset: { color: effectiveNoteColor(note, colors) },
+				onmouseenter: () => { this._switcherIndex = idx; this._renderSwitcherSelection(); },
+				onclick: () => this._chooseSwitcherItem(idx),
+			},
+				el("span", { class: "switcher-swatch" }),
+				el("span", { class: "switcher-title" }, noteHeading(note)),
+				metaParts.length ? el("span", { class: "switcher-meta" }, metaParts.join(" · ")) : null);
+		}));
+	}
+
+	_renderSwitcherSelection() {
+		if (!this.switcherList) return;
+		const children = this.switcherList.children || [];
+		for (let i = 0; i < children.length; i++) {
+			children[i].setAttribute("aria-selected", String(i === this._switcherIndex));
+		}
+		const active = children[this._switcherIndex];
+		if (active && typeof active.scrollIntoView === "function") active.scrollIntoView({ block: "nearest" });
+	}
+
+	_chooseSwitcherItem(index) {
+		const note = this._switcherItems[index];
+		if (!note) return;
+		if (this.switcherDialog && this.switcherDialog.open) this.switcherDialog.close();
+		if (this.draft) {
+			if (this.draft.id === note.id) return;
+			this._saveDraft();
+		}
+		if (!!note.archived !== this.archived) this.setView(!!note.archived);
+		if (typeof location !== "undefined") location.hash = "#/notes";
+		const fresh = this.store.get(note.id);
+		if (fresh) this._edit(structuredClone(fresh), false);
 	}
 
 	/* Side by side, the preview scrolls along with the text, to the same place proportionally. */
@@ -1634,6 +2322,7 @@ class Notebook {
 	_scheduleAutosave() {
 		if (!this.draft) return;
 		clearTimeout(this.autosaveTimer);
+		this._renderSyncIndicators();
 		this.autosaveTimer = setTimeout(() => this._autosave(), 1000);
 	}
 
@@ -1654,14 +2343,17 @@ class Notebook {
 		this._part("delete").hidden = isDefaultNote(draft);
 		const edited = this._part("edited");
 		if (!this.store.doc.remote) {
-			edited.textContent = "Saved";
+			edited.textContent = "Saved locally";
+			this._renderSyncIndicators();
 			return;
 		}
 		edited.textContent = "Saving…";
+		this._renderSyncIndicators();
 		const savedId = draft.id;
 		saving.then(ok => {
 			if (!this.draft || this.draft.id !== savedId) return;
 			edited.textContent = ok ? "Saved" : "Saved offline · will sync";
+			this._renderSyncIndicators();
 		});
 	}
 

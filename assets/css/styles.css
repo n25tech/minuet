@@ -96,6 +96,45 @@ textarea {
   outline-offset: 1px;
 }
 
+kbd {
+  display: inline-block;
+  padding: 0.08em 0.42em;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background-color: var(--bg-subtle);
+  color: var(--text-main);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.8em;
+  line-height: 1.35;
+}
+
+.footer-link {
+  padding: 0;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.footer-link:hover {
+  background: none;
+  color: var(--text-main);
+  text-decoration: underline;
+}
+
+/* Desktop-only shortcut hints & controls are hidden on Android and touch-only devices. */
+[data-shortcuts="off"] .desktop-only {
+  display: none !important;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  .desktop-only {
+    display: none !important;
+  }
+}
+
 .spacer {
   flex: 1;
 }
